@@ -1322,7 +1322,7 @@ namespace AeroSceneryNG.UI
             }
             else
             {
-                double megabytes = totalTiles * 0.33;
+                double megabytes = totalTiles * 2.2;
                 string size = megabytes < 10.0 ? megabytes.ToString("F1") + " MB" : megabytes.ToString("F0") + " MB";
                 EstimateText = Loc.F("{0} 个瓦片 · 最细 {1:F1} m/px · 约 {2}", totalTiles, metresPerPixel, size);
             }
