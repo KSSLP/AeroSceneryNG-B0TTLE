@@ -49,6 +49,19 @@
 
                     <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,18"/>
 
+                    <!-- 搜索与密钥 -->
+                    <TextBlock Text="{ui:Tr Key='在线地名搜索与密钥'}" Style="{StaticResource SectionLabel}"/>
+                    <TextBlock Text="搜索引擎" Style="{StaticResource Muted}" Margin="0,4,0,4"/>
+                    <ComboBox x:Name="SearchProviderBox" Width="260" HorizontalAlignment="Left">
+                        <ComboBoxItem Content="Photon（全球无Key，可能较慢）"/>
+                        <ComboBoxItem Content="高德（国内极速，需Key）"/>
+                        <ComboBoxItem Content="uapis（国内无Key）"/>
+                    </ComboBox>
+                    <TextBlock Text="高德 API Key（仅在选择高德时必填）" Style="{StaticResource Muted}" Margin="0,10,0,4"/>
+                    <TextBox x:Name="AmapKeyBox" Style="{StaticResource FlatTextBox}"/>
+
+                    <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,18"/>
+
                     <!-- image processing -->
                     <Grid>
                         <TextBlock Text="{ui:Tr Key='影像处理'}" Style="{StaticResource SectionLabel}" Margin="0"/>
@@ -64,28 +77,24 @@
                         </Grid>
                         <Slider x:Name="BrightnessSlider" Style="{StaticResource FlatSlider}" Minimum="-100" Maximum="100"
                                 TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="Tuning_ValueChanged"/>
-
                         <Grid Margin="0,8,0,0">
                             <TextBlock Text="{ui:Tr Key='对比度'}" Style="{StaticResource Muted}"/>
                             <TextBlock x:Name="ContrastValue" Style="{StaticResource Muted}" HorizontalAlignment="Right" Foreground="{DynamicResource TextBrush}"/>
                         </Grid>
                         <Slider x:Name="ContrastSlider" Style="{StaticResource FlatSlider}" Minimum="-100" Maximum="100"
                                 TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="Tuning_ValueChanged"/>
-
                         <Grid Margin="0,8,0,0">
                             <TextBlock Text="{ui:Tr Key='饱和度'}" Style="{StaticResource Muted}"/>
                             <TextBlock x:Name="SaturationValue" Style="{StaticResource Muted}" HorizontalAlignment="Right" Foreground="{DynamicResource TextBrush}"/>
                         </Grid>
                         <Slider x:Name="SaturationSlider" Style="{StaticResource FlatSlider}" Minimum="-100" Maximum="100"
                                 TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="Tuning_ValueChanged"/>
-
                         <Grid Margin="0,8,0,0">
                             <TextBlock Text="{ui:Tr Key='锐度'}" Style="{StaticResource Muted}"/>
                             <TextBlock x:Name="SharpnessValue" Style="{StaticResource Muted}" HorizontalAlignment="Right" Foreground="{DynamicResource TextBrush}"/>
                         </Grid>
                         <Slider x:Name="SharpnessSlider" Style="{StaticResource FlatSlider}" Minimum="0" Maximum="100"
                                 TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="Tuning_ValueChanged"/>
-
                         <Grid Margin="0,8,0,0">
                             <TextBlock Text="{ui:Tr Key='红 / 绿 / 蓝通道'}" Style="{StaticResource Muted}"/>
                             <TextBlock x:Name="RgbValue" Style="{StaticResource Muted}" HorizontalAlignment="Right" Foreground="{DynamicResource TextBrush}"/>

@@ -46,7 +46,7 @@
                     <TextBlock Text="NG" Margin="5,0,0,0" VerticalAlignment="Center" FontSize="14" FontWeight="Bold"
                                Foreground="{DynamicResource AccentBrush}"/>
                     <Border Background="{DynamicResource SubtleBrush}" CornerRadius="6" Padding="7,2" Margin="11,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="2.34" FontSize="10" Foreground="{DynamicResource MutedBrush}"/>
+                        <TextBlock Text="2.35" FontSize="10" Foreground="{DynamicResource MutedBrush}"/>
                     </Border>
                     <TextBlock Text="{ui:Tr Key='Aerofly FS 4 / FS Global 地景生成器'}" Margin="14,0,0,0" VerticalAlignment="Center"
                                FontSize="11.5" Foreground="{DynamicResource MutedBrush}"/>

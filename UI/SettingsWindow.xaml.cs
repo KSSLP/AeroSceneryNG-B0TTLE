@@ -2,294 +2,207 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Animation;
 using AeroSceneryNG.Core;
 
 namespace AeroSceneryNG.UI
 {
     public partial class SettingsWindow : Window
     {
-        private bool loading;
+        private readonly MainViewModel viewModel;
+        private bool initialized;
 
-        /// <summary>Parameterless constructor used by the XAML designer only.</summary>
-        public SettingsWindow()
+        public SettingsWindow(MainViewModel vm)
         {
             InitializeComponent();
-            Rect workArea = SystemParameters.WorkArea;
-            MaxHeight = Math.Max(520, workArea.Height - 24);
-            MaxWidth = Math.Max(640, workArea.Width - 24);
-            Height = Math.Min(820, MaxHeight);
-            Loaded += (s, e) => Populate(null);
-            Loaded += SettingsWindow_Loaded;
+            viewModel = vm;
+
+            DarkThemeRadio.IsChecked = viewModel.IsDarkTheme;
+            LightThemeRadio.IsChecked = !viewModel.IsDarkTheme;
+            ChineseRadio.IsChecked = viewModel.Language == Loc.Chinese;
+            EnglishRadio.IsChecked = viewModel.Language == Loc.English;
+
+            // 回填搜索引擎设置
+            SearchProviderBox.SelectedIndex = viewModel.Settings.SearchProvider;
+            AmapKeyBox.Text = viewModel.Settings.AmapApiKey;
+
+            TiandituBox.Text = viewModel.Settings.TiandituKey;
+            MapboxBox.Text = viewModel.Settings.MapboxKey;
+            SceneryBox.Text = viewModel.Settings.SceneryDirectory;
+            FsgBox.Text = viewModel.Settings.FsgDirectory;
+            CacheDirBox.Text = viewModel.Settings.CacheDirectory;
+
+            SaveOriginalCheck.IsChecked = viewModel.Settings.SaveOriginalImages;
+            OriginalBox.Text = viewModel.Settings.OriginalImagesDirectory;
+
+            initialized = true;
+
+            ProcessingCheck.IsChecked = viewModel.Settings.EnableImageProcessing;
+            BrightnessSlider.Value = viewModel.Settings.BrightnessAdjustment;
+            ContrastSlider.Value = viewModel.Settings.ContrastAdjustment;
+            SaturationSlider.Value = viewModel.Settings.SaturationAdjustment;
+            SharpnessSlider.Value = viewModel.Settings.SharpnessAdjustment;
+            RedSlider.Value = viewModel.Settings.RedAdjustment;
+            GreenSlider.Value = viewModel.Settings.GreenAdjustment;
+            BlueSlider.Value = viewModel.Settings.BlueAdjustment;
+
+            WaterCheck.IsChecked = viewModel.Settings.WaterTintEnabled;
+            WaterColorBox.Text = viewModel.Settings.WaterTintColor;
+            WaterStrengthSlider.Value = viewModel.Settings.WaterTintStrength;
+
+            CacheLimitSlider.Value = viewModel.Settings.CacheLimitMb;
+            AutoCleanCheck.IsChecked = viewModel.Settings.AutoCleanCache;
+            CacheSizeText.Text = viewModel.CacheSizeText;
+
+            UpdateProcessingState();
+            UpdateWaterState();
+            UpdateOriginalState();
+            UpdateCacheLimitText();
+
+            DarkThemeRadio.Checked += Theme_Checked;
+            LightThemeRadio.Checked += Theme_Checked;
         }
 
-        private void SettingsWindow_Loaded(object sender, RoutedEventArgs e)
+        private void Theme_Checked(object sender, RoutedEventArgs e)
         {
-            // Window does not accept a RenderTransform; animate opacity only.
-            Opacity = 1;
-            BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                FillBehavior = FillBehavior.Stop
-            });
-        }
-
-        public SettingsWindow(MainViewModel viewModel) : this()
-        {
-            if (viewModel != null)
-            {
-                DataContext = viewModel;
-                Populate(viewModel);
-            }
-        }
-
-        private MainViewModel ViewModel => DataContext as MainViewModel;
-
-        private void Populate(MainViewModel viewModel)
-        {
-            if (viewModel == null)
-            {
-                viewModel = ViewModel;
-            }
-
-            if (viewModel == null)
-            {
-                CacheSizeText.Text = "—";
-                return;
-            }
-
-            loading = true;
-            try
-            {
-                TiandituBox.Text = viewModel.TiandituKey;
-                MapboxBox.Text = viewModel.MapboxKey;
-                SceneryBox.Text = viewModel.SceneryDirectory;
-                FsgBox.Text = viewModel.FsgDirectory;
-
-                AppSettings s = viewModel.Settings;
-                CacheDirBox.Text = s.CacheDirectory ?? "";
-                CacheLimitSlider.Value = s.CacheLimitMb;
-                AutoCleanCheck.IsChecked = s.AutoCleanCache;
-                SaveOriginalCheck.IsChecked = s.SaveOriginalImages;
-                OriginalPanel.IsEnabled = s.SaveOriginalImages;
-                OriginalBox.Text = s.OriginalImagesDirectory ?? "";
-                DarkThemeRadio.IsChecked = s.IsDarkTheme;
-                LightThemeRadio.IsChecked = !s.IsDarkTheme;
-                ChineseRadio.IsChecked = !string.Equals(s.Language, Loc.English, StringComparison.OrdinalIgnoreCase);
-                EnglishRadio.IsChecked = string.Equals(s.Language, Loc.English, StringComparison.OrdinalIgnoreCase);
-
-                ProcessingCheck.IsChecked = s.EnableImageProcessing;
-                ProcessingPanel.IsEnabled = s.EnableImageProcessing;
-                BrightnessSlider.Value = s.BrightnessAdjustment;
-                ContrastSlider.Value = s.ContrastAdjustment;
-                SaturationSlider.Value = s.SaturationAdjustment;
-                SharpnessSlider.Value = s.SharpnessAdjustment;
-                RedSlider.Value = s.RedAdjustment;
-                GreenSlider.Value = s.GreenAdjustment;
-                BlueSlider.Value = s.BlueAdjustment;
-
-                WaterCheck.IsChecked = s.WaterTintEnabled;
-                WaterPanel.IsEnabled = s.WaterTintEnabled;
-                WaterColorBox.Text = string.IsNullOrWhiteSpace(s.WaterTintColor) ? "#1B4F8A" : s.WaterTintColor;
-                WaterStrengthSlider.Value = s.WaterTintStrength;
-
-                UpdateTuningLabels();
-            }
-            finally
-            {
-                loading = false;
-            }
-
-            RefreshCacheSize();
-        }
-
-        private void UpdateTuningLabels()
-        {
-            BrightnessValue.Text = Signed(BrightnessSlider.Value);
-            ContrastValue.Text = Signed(ContrastSlider.Value);
-            SaturationValue.Text = Signed(SaturationSlider.Value);
-            SharpnessValue.Text = SharpnessSlider.Value.ToString("F0");
-            RgbValue.Text = Signed(RedSlider.Value) + " / " + Signed(GreenSlider.Value) + " / " + Signed(BlueSlider.Value);
-            WaterStrengthValue.Text = WaterStrengthSlider.Value.ToString("F0") + "%";
-            if (CacheLimitValue != null)
-            {
-                CacheLimitValue.Text = CacheLimitSlider.Value <= 0
-                    ? Loc.T("不限制")
-                    : CacheLimitSlider.Value.ToString("F0") + " MB";
-            }
-        }
-
-        private static string Signed(double value)
-        {
-            return (value > 0 ? "+" : "") + value.ToString("F0");
-        }
-
-        private void RefreshCacheSize()
-        {
-            try
-            {
-                string root = (CacheDirBox.Text ?? "").Trim();
-                if (root.Length == 0) root = ImageryCache.DefaultCacheDirectory;
-                using (var probe = new ImageryCache(root))
-                {
-                    long bytes = probe.CacheSizeBytes();
-                    CacheSizeText.Text = bytes >= 1073741824
-                        ? string.Format("{0:F2} GB", bytes / 1073741824.0)
-                        : string.Format("{0:F1} MB", bytes / 1048576.0);
-                }
-            }
-            catch
-            {
-                CacheSizeText.Text = "—";
-            }
-        }
-
-        private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-        {
-            try { DragMove(); } catch { }
-        }
-
-        private void Processing_Checked(object sender, RoutedEventArgs e)
-        {
-            if (ProcessingPanel != null && ProcessingCheck != null)
-                ProcessingPanel.IsEnabled = ProcessingCheck.IsChecked == true;
-        }
-
-        private void Water_Checked(object sender, RoutedEventArgs e)
-        {
-            if (WaterPanel != null && WaterCheck != null)
-                WaterPanel.IsEnabled = WaterCheck.IsChecked == true;
-        }
-
-        private void Original_Checked(object sender, RoutedEventArgs e)
-        {
-            if (OriginalPanel != null && SaveOriginalCheck != null)
-                OriginalPanel.IsEnabled = SaveOriginalCheck.IsChecked == true;
-        }
-
-        private void CacheLimit_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-        {
-            if (!loading) UpdateTuningLabels();
+            if (!initialized) return;
+            viewModel.SetTheme(DarkThemeRadio.IsChecked == true);
         }
 
         private void Language_Checked(object sender, RoutedEventArgs e)
         {
-            if (loading)
-            {
-                return;
-            }
-
-            bool english = EnglishRadio != null && EnglishRadio.IsChecked == true;
-            ViewModel?.SetLanguage(english ? Loc.English : Loc.Chinese);
-            UpdateTuningLabels();
+            if (!initialized) return;
+            if (ChineseRadio.IsChecked == true) viewModel.SetLanguage(Loc.Chinese);
+            else if (EnglishRadio.IsChecked == true) viewModel.SetLanguage(Loc.English);
         }
 
-        private void BrowseCache_Click(object sender, RoutedEventArgs e)
+        private void Processing_Checked(object sender, RoutedEventArgs e)
         {
-            string chosen = PickFolder(Loc.T("选择瓦片缓存目录"), CacheDirBox.Text);
-            if (chosen != null)
+            UpdateProcessingState();
+        }
+
+        private void UpdateProcessingState()
+        {
+            if (ProcessingPanel != null) ProcessingPanel.IsEnabled = ProcessingCheck.IsChecked == true;
+        }
+
+        private void Water_Checked(object sender, RoutedEventArgs e)
+        {
+            UpdateWaterState();
+        }
+
+        private void UpdateWaterState()
+        {
+            if (WaterPanel != null) WaterPanel.IsEnabled = WaterCheck.IsChecked == true;
+        }
+
+        private void Original_Checked(object sender, RoutedEventArgs e)
+        {
+            UpdateOriginalState();
+        }
+
+        private void UpdateOriginalState()
+        {
+            if (OriginalPanel != null) OriginalPanel.IsEnabled = SaveOriginalCheck.IsChecked == true;
+        }
+
+        private void CacheLimit_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            UpdateCacheLimitText();
+        }
+
+        private void UpdateCacheLimitText()
+        {
+            if (CacheLimitValue == null) return;
+            int mb = (int)CacheLimitSlider.Value;
+            CacheLimitValue.Text = mb <= 0 ? Loc.T("不限制") : mb + " MB";
+        }
+
+        private void Tuning_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (!initialized) return;
+            int b = (int)BrightnessSlider.Value;
+            int c = (int)ContrastSlider.Value;
+            int s = (int)SaturationSlider.Value;
+            int sh = (int)SharpnessSlider.Value;
+            int r = (int)RedSlider.Value;
+            int g = (int)GreenSlider.Value;
+            int bl = (int)BlueSlider.Value;
+
+            BrightnessValue.Text = b.ToString();
+            ContrastValue.Text = c.ToString();
+            SaturationValue.Text = s.ToString();
+            SharpnessValue.Text = sh.ToString();
+            RgbValue.Text = string.Format("{0} / {1} / {2}", r, g, bl);
+
+            if (WaterStrengthValue != null)
             {
-                CacheDirBox.Text = chosen;
-                RefreshCacheSize();
+                int w = (int)WaterStrengthSlider.Value;
+                WaterStrengthValue.Text = w + "%";
             }
         }
 
         private void BrowseOriginal_Click(object sender, RoutedEventArgs e)
         {
-            string chosen = PickFolder(Loc.T("选择原图输出目录"), OriginalBox.Text);
-            if (chosen != null) OriginalBox.Text = chosen;
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = Loc.T("选择原图输出目录") };
+            if (dialog.ShowDialog() == true) OriginalBox.Text = dialog.FolderName;
         }
 
-        private static string PickFolder(string title, string initial)
+        private void BrowseCache_Click(object sender, RoutedEventArgs e)
         {
-            var dialog = new Microsoft.Win32.OpenFolderDialog
-            {
-                Title = title,
-                Multiselect = false
-            };
-            try
-            {
-                if (!string.IsNullOrWhiteSpace(initial) && System.IO.Directory.Exists(initial))
-                    dialog.InitialDirectory = initial;
-            }
-            catch { }
-            return dialog.ShowDialog() == true ? dialog.FolderName : null;
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = Loc.T("选择瓦片缓存目录") };
+            if (dialog.ShowDialog() == true) CacheDirBox.Text = dialog.FolderName;
         }
 
-        private void Tuning_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        private void ClearCache_Click(object sender, RoutedEventArgs e)
         {
-            if (!loading) UpdateTuningLabels();
+            viewModel.ClearCache();
+            CacheSizeText.Text = viewModel.CacheSizeText;
         }
 
         private void Save_Click(object sender, RoutedEventArgs e)
         {
-            MainViewModel vm = ViewModel;
-            if (vm == null)
-            {
-                Close();
-                return;
-            }
+            var s = viewModel.Settings;
 
-            vm.TiandituKey = TiandituBox.Text.Trim();
-            vm.MapboxKey = MapboxBox.Text.Trim();
-            MapSources.TiandituKey = vm.TiandituKey;
-            MapSources.MapboxKey = vm.MapboxKey;
-            if (!string.IsNullOrWhiteSpace(SceneryBox.Text)) vm.SceneryDirectory = SceneryBox.Text.Trim();
-            if (!string.IsNullOrWhiteSpace(FsgBox.Text)) vm.FsgDirectory = FsgBox.Text.Trim();
+            // === 保存搜索设置 ===
+            s.SearchProvider = SearchProviderBox.SelectedIndex;
+            s.AmapApiKey = AmapKeyBox.Text.Trim();
 
-            vm.CacheDirectory = (CacheDirBox.Text ?? "").Trim();
-            vm.CacheLimitMb = (int)Math.Round(CacheLimitSlider.Value);
-            vm.AutoCleanCache = AutoCleanCheck.IsChecked == true;
-            vm.SaveOriginalImages = SaveOriginalCheck.IsChecked == true;
-            vm.OriginalImagesDirectory = (OriginalBox.Text ?? "").Trim();
-
-            AppSettings s = vm.Settings;
             s.EnableImageProcessing = ProcessingCheck.IsChecked == true;
-            s.BrightnessAdjustment = (int)Math.Round(BrightnessSlider.Value);
-            s.ContrastAdjustment = (int)Math.Round(ContrastSlider.Value);
-            s.SaturationAdjustment = (int)Math.Round(SaturationSlider.Value);
-            s.SharpnessAdjustment = (int)Math.Round(SharpnessSlider.Value);
-            s.RedAdjustment = (int)Math.Round(RedSlider.Value);
-            s.GreenAdjustment = (int)Math.Round(GreenSlider.Value);
-            s.BlueAdjustment = (int)Math.Round(BlueSlider.Value);
+            s.BrightnessAdjustment = (int)BrightnessSlider.Value;
+            s.ContrastAdjustment = (int)ContrastSlider.Value;
+            s.SaturationAdjustment = (int)SaturationSlider.Value;
+            s.SharpnessAdjustment = (int)SharpnessSlider.Value;
+            s.RedAdjustment = (int)RedSlider.Value;
+            s.GreenAdjustment = (int)GreenSlider.Value;
+            s.BlueAdjustment = (int)BlueSlider.Value;
 
             s.WaterTintEnabled = WaterCheck.IsChecked == true;
-            s.WaterTintStrength = (int)Math.Round(WaterStrengthSlider.Value);
-            string color = (WaterColorBox.Text ?? "").Trim();
-            s.WaterTintColor = color.Length == 0 ? "#1B4F8A" : color;
+            s.WaterTintColor = WaterColorBox.Text.Trim();
+            s.WaterTintStrength = (int)WaterStrengthSlider.Value;
 
-            bool dark = DarkThemeRadio.IsChecked == true;
-            vm.SetTheme(dark);
-            vm.SaveSettings();
+            s.TiandituKey = TiandituBox.Text.Trim();
+            s.MapboxKey = MapboxBox.Text.Trim();
+            s.SceneryDirectory = SceneryBox.Text.Trim();
+            s.FsgDirectory = FsgBox.Text.Trim();
+            s.CacheDirectory = CacheDirBox.Text.Trim();
+            s.CacheLimitMb = (int)CacheLimitSlider.Value;
+            s.AutoCleanCache = AutoCleanCheck.IsChecked == true;
+            s.SaveOriginalImages = SaveOriginalCheck.IsChecked == true;
+            s.OriginalImagesDirectory = OriginalBox.Text.Trim();
 
-            DialogResult = true;
+            viewModel.SaveSettings();
+            viewModel.RefreshCacheSize();
             Close();
         }
 
         private void Cancel_Click(object sender, RoutedEventArgs e)
         {
-            DialogResult = false;
             Close();
         }
 
-        private void ClearCache_Click(object sender, RoutedEventArgs e)
+        private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            try
-            {
-                string root = (CacheDirBox.Text ?? "").Trim();
-                if (root.Length == 0) root = ImageryCache.DefaultCacheDirectory;
-                using (var probe = new ImageryCache(root))
-                {
-                    probe.ClearDiskCache();
-                    probe.ClearMemory();
-                }
-                CacheSizeText.Text = "0.0 MB";
-            }
-            catch
-            {
-                // Cache cleanup is best-effort; the next run re-downloads whatever is missing.
-            }
+            if (e.ButtonState == MouseButtonState.Pressed) DragMove();
         }
     }
 }

@@ -1010,7 +1010,7 @@ namespace AeroSceneryNG.UI
             
             IsSearching = true;
             string queryName = SearchCityName.Trim();
-            StatusMessage = Loc.F("正在全球搜索 {0} ...", queryName);
+            StatusMessage = Loc.F("正在搜索 {0} ...", queryName);
 
             double centerLat = 0, centerLon = 0;
             bool found = false;
@@ -1020,32 +1020,66 @@ namespace AeroSceneryNG.UI
                 client.Timeout = TimeSpan.FromSeconds(15);
                 client.DefaultRequestHeaders.Add("User-Agent", "AeroSceneryNG/2.34");
 
-                // 第一优先：Photon（全球可用）
                 try
                 {
-                    string photonUrl = $"https://photon.komoot.io/api/?q={Uri.EscapeDataString(queryName)}&limit=1";
-                    string json = await client.GetStringAsync(photonUrl);
-                    using (var doc = JsonDocument.Parse(json))
+                    if (settings.SearchProvider == 1) // 高德
                     {
-                        var features = doc.RootElement.GetProperty("features");
-                        if (features.GetArrayLength() > 0)
+                        if (string.IsNullOrWhiteSpace(settings.AmapApiKey))
                         {
-                            var coords = features[0].GetProperty("geometry").GetProperty("coordinates");
-                            centerLon = coords[0].GetDouble();
-                            centerLat = coords[1].GetDouble();
-                            found = true;
+                            StatusMessage = Loc.T("请在设置中填写高德 API Key！");
+                            IsSearching = false;
+                            return;
+                        }
+                        string url = $"https://restapi.amap.com/v3/config/district?keywords={Uri.EscapeDataString(queryName)}&subdistrict=0&extensions=all&key={settings.AmapApiKey}";
+                        string json = await client.GetStringAsync(url);
+                        using (var doc = JsonDocument.Parse(json))
+                        {
+                            var root = doc.RootElement;
+                            if (root.GetProperty("status").GetString() == "1" && root.GetProperty("districts").GetArrayLength() > 0)
+                            {
+                                var district = root.GetProperty("districts")[0];
+                                string polyline = district.GetProperty("polyline").GetString();
+                                string centerStr = district.GetProperty("center").GetString();
+
+                                List<(double Lon, double Lat)> polygonPoints = new List<(double, double)>();
+
+                                if (!string.IsNullOrEmpty(centerStr))
+                                {
+                                    var c = centerStr.Split(',');
+                                    centerLon = double.Parse(c[0], System.Globalization.CultureInfo.InvariantCulture);
+                                    centerLat = double.Parse(c[1], System.Globalization.CultureInfo.InvariantCulture);
+                                }
+
+                                if (!string.IsNullOrEmpty(polyline))
+                                {
+                                    foreach (var pair in polyline.Split(';'))
+                                    {
+                                        var latLon = pair.Split(',');
+                                        if (latLon.Length == 2)
+                                        {
+                                            polygonPoints.Add((
+                                                double.Parse(latLon[0], System.Globalization.CultureInfo.InvariantCulture),
+                                                double.Parse(latLon[1], System.Globalization.CultureInfo.InvariantCulture)
+                                            ));
+                                        }
+                                    }
+                                }
+
+                                if (polygonPoints.Count > 0)
+                                {
+                                    SelectCellsByPolygon(polygonPoints);
+                                    MapCenterChanged?.Invoke(centerLat, centerLon);
+                                    StatusMessage = Loc.F("已按真实边界选中 {0}。", queryName);
+                                    IsSearching = false;
+                                    return;
+                                }
+                            }
                         }
                     }
-                }
-                catch { /* Photon 失败，静默切换 */ }
-
-                // 第二优先：uapis（国内直连，无 Key）
-                if (!found)
-                {
-                    try
+                    else if (settings.SearchProvider == 2) // uapis
                     {
-                        string uapisUrl = $"https://uapis.cn/api/v1/misc/district?keywords={Uri.EscapeDataString(queryName)}";
-                        string json = await client.GetStringAsync(uapisUrl);
+                        string url = $"https://uapis.cn/api/v1/misc/district?keywords={Uri.EscapeDataString(queryName)}";
+                        string json = await client.GetStringAsync(url);
                         using (var doc = JsonDocument.Parse(json))
                         {
                             var root = doc.RootElement;
@@ -1058,12 +1092,34 @@ namespace AeroSceneryNG.UI
                             }
                         }
                     }
-                    catch { /* uapis 也失败 */ }
+                    else // Photon
+                    {
+                        string url = $"https://photon.komoot.io/api/?q={Uri.EscapeDataString(queryName)}&limit=1";
+                        string json = await client.GetStringAsync(url);
+                        using (var doc = JsonDocument.Parse(json))
+                        {
+                            var features = doc.RootElement.GetProperty("features");
+                            if (features.GetArrayLength() > 0)
+                            {
+                                var coords = features[0].GetProperty("geometry").GetProperty("coordinates");
+                                centerLon = coords[0].GetDouble();
+                                centerLat = coords[1].GetDouble();
+                                found = true;
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    StatusMessage = Loc.F("搜索接口连接失败：{0}", ex.Message);
+                    IsSearching = false;
+                    return;
                 }
             }
 
             if (found && Math.Abs(centerLat) > 0.01 && Math.Abs(centerLon) > 0.01)
             {
+                // 兜底：如果不是高德，或者高德没返回边界，就用矩形框
                 double delta = 1.2;
                 double north = centerLat + delta;
                 double south = centerLat - delta;
@@ -1084,10 +1140,80 @@ namespace AeroSceneryNG.UI
             }
             else
             {
-                StatusMessage = Loc.F("未能获取到“{0}”的位置，请尝试手动框选。", queryName);
+                StatusMessage = Loc.F("未能获取到“{0}”的位置，请尝试更换搜索服务。", queryName);
             }
 
             IsSearching = false;
+        }
+
+                private void SelectCellsByPolygon(List<(double Lon, double Lat)> polygon)
+        {
+            int level = GridLevel;
+
+            double minLon = polygon.Min(p => p.Lon);
+            double maxLon = polygon.Max(p => p.Lon);
+            double minLat = polygon.Min(p => p.Lat);
+            double maxLat = polygon.Max(p => p.Lat);
+
+            int minGridX = Afs2Grid.TileX(minLon, level);
+            int maxGridX = Afs2Grid.TileX(maxLon, level);
+            int minGridY = Afs2Grid.TileY(minLat, level);
+            int maxGridY = Afs2Grid.TileY(maxLat, level);
+
+            selectionCells.Clear();
+
+            for (int gx = minGridX; gx <= maxGridX; gx++)
+            {
+                for (int gy = minGridY; gy <= maxGridY; gy++)
+                {
+                    double lonWest = Afs2Grid.LonAtGridX(gx, level);
+                    double lonEast = Afs2Grid.LonAtGridX(gx + 1, level);
+                    double latNorth = Afs2Grid.LatAtGridY(gy, level);
+                    double latSouth = Afs2Grid.LatAtGridY(gy + 1, level);
+                    
+                    double centerLon = (lonWest + lonEast) / 2;
+                    double centerLat = (latNorth + latSouth) / 2;
+
+                    // 👇 核心修复：判定中心点、四个角、甚至一条边的中点，只要有一点在范围内，就选中！
+                    bool hit = IsPointInPolygon(centerLon, centerLat, polygon) ||
+                               IsPointInPolygon(lonWest, latNorth, polygon) ||
+                               IsPointInPolygon(lonEast, latNorth, polygon) ||
+                               IsPointInPolygon(lonWest, latSouth, polygon) ||
+                               IsPointInPolygon(lonEast, latSouth, polygon) ||
+                               IsPointInPolygon(centerLon, latNorth, polygon) ||
+                               IsPointInPolygon(centerLon, latSouth, polygon) ||
+                               IsPointInPolygon(lonWest, centerLat, polygon) ||
+                               IsPointInPolygon(lonEast, centerLat, polygon);
+
+                    if (hit)
+                    {
+                        selectionCells.Add(TileSelection.CellAt(centerLat, centerLon, level));
+                    }
+                }
+            }
+
+            selection = UnionOfCells(selectionCells);
+            HasSelection = selectionCells.Count > 0;
+            
+            OnPropertyChanged("SelectionText");
+            OnPropertyChanged("SelectionGridText");
+            SelectionVersion++;
+            OnPropertyChanged("SelectionVersion");
+            RefreshEstimates();
+        }
+
+        private bool IsPointInPolygon(double lon, double lat, List<(double Lon, double Lat)> polygon)
+        {
+            bool inside = false;
+            for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            {
+                if (((polygon[i].Lat > lat) != (polygon[j].Lat > lat)) &&
+                    (lon < (polygon[j].Lon - polygon[i].Lon) * (lat - polygon[i].Lat) / (polygon[j].Lat - polygon[i].Lat) + polygon[i].Lon))
+                {
+                    inside = !inside;
+                }
+            }
+            return inside;
         }
 
         public void SetSelection(GeoBounds bounds)
@@ -1594,7 +1720,7 @@ namespace AeroSceneryNG.UI
             ThemeChanged(this, EventArgs.Empty);
         }
 
-        private void ClearCache()
+        public void ClearCache()
         {
             try
             {
