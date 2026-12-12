@@ -1,7 +1,14 @@
 bin/
 obj/
+bin-*/
 Cli/bin/
 Cli/obj/
+AeroSceneryMobile/bin*/
+AeroSceneryMobile/obj*/
+AeroSceneryMobile/dist-android/
+*.apk
+*.keystore
+*.p12
 tilecache/
 uiout/
 demoout/

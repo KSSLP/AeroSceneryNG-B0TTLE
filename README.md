@@ -311,3 +311,15 @@ v2.42 起：
 
 旧版 ETC2 TTC 仍会被“跳过已存在瓦片”保留，升级后必须清除旧输出或换区域重新生成。
 
+## 10. Android 客户端（0.15）
+
+仓库包含 `AeroSceneryMobile/`，与桌面端共享 `Core/`、`Ttc/`、`Tth/` 代码。
+
+- 目标：手机 FSG，输出 ETC2 TTC + `dlc_scenery_<name>.tme`
+- 构建：`.NET 10 Android workload`；详见 `AeroSceneryMobile/ANDROID.md`
+- Native ETC 编码：etcpak（BSD-3-Clause），`lib/<abi>/libetcpak.so` 已预编译
+- 0.15 修复：ETC2 TTC 头 `0x08` 固定为 0；否则 FSG 不显示
+- Release APK：`AeroSceneryNG-Android-0.15.apk`
+
+仓库不包含签名 keystore、APK 构建产物和测试地景。
+
