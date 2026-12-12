@@ -54,6 +54,8 @@ namespace AeroSceneryNG.UI
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
             AttachMap();
+            if (viewModel.SelectedSource != null)
+                SourceList.ScrollIntoView(viewModel.SelectedSource);
         }
 
         /// <summary>Creates the map control and wires it to the view model. Called once the window is up.</summary>

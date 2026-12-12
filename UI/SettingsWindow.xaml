@@ -179,6 +179,20 @@
 
                     <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,18"/>
 
+                    <TextBlock Text="{ui:Tr Key='建筑数据（可选）'}" Style="{StaticResource SectionLabel}"/>
+                    <TextBlock Text="{ui:Tr Key='OSM/Overpass 不可达时，可选择本地 Overpass JSON 或 OSM PBF（.osm.pbf）；生成建筑体块时优先使用本地文件。'}"
+                               Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="BuildingsFileBox" Style="{StaticResource FlatTextBox}"/>
+                        <Button Grid.Column="1" Content="{ui:Tr Key='浏览'}" Style="{StaticResource GhostButton}" Margin="8,0,0,0" Click="BrowseBuildings_Click"/>
+                    </Grid>
+
+                    <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,18"/>
+
                     <TextBlock Text="{ui:Tr Key='缓存管理'}" Style="{StaticResource SectionLabel}"/>
                     <TextBlock Text="{ui:Tr Key='缓存目录（可移到空间更大的磁盘）'}" Style="{StaticResource Muted}" Margin="0,0,0,4"/>
                     <Grid>

@@ -6,9 +6,9 @@ namespace AeroSceneryNG.Ttc
     /// <summary>Payload codec used for a TTC mip chain.</summary>
     public enum TtcCodec
     {
-        /// <summary>RFC 1950 zlib at 0x100. Written by the reference converter; loads in FS4 and FSG.</summary>
+        /// <summary>RFC 1950 zlib at 0x100. Used by DXT1 desktop tiles; FS Global ETC2 tiles require LZHAM.</summary>
         Zlib = 0,
-        /// <summary>64 byte tmcompress header + LZHAM. Smaller on some imagery, slower to encode.</summary>
+        /// <summary>64 byte tmcompress header + LZHAM. Smaller on some imagery, slower to encode. Required by FSG ETC2.</summary>
         Lzham = 1,
         /// <summary>Raw mip chain, both header sizes equal. Always loads, never shrinks.</summary>
         Stored = 2
@@ -59,7 +59,7 @@ namespace AeroSceneryNG.Ttc
 
         /// <summary>Writes an ETC2 RGB TTC with a full mipmap chain (Aerofly FS Global).</summary>
         public static void WriteEtc2(string path, byte[] rgba, int width, int height, int level,
-            bool flip = true, TtcCodec codec = TtcCodec.Zlib)
+            bool flip = true, TtcCodec codec = TtcCodec.Lzham)
         {
             Write(path, rgba, width, height, level, "etc2", true, flip, codec);
         }
@@ -134,8 +134,11 @@ namespace AeroSceneryNG.Ttc
                 throw new InvalidOperationException("Mipmap byte count mismatch: wrote " + offset + " but expected " + encoded.Length + ".");
             }
 
+            // Standard FS Global ETC2 tiles always use the tmcompress/LZHAM payload.
+            // zlib payloads load on desktop but are rejected by the mobile texture path.
+            TtcCodec effectiveCodec = formatId == FormatEtc2 ? TtcCodec.Lzham : codec;
             byte[] payload;
-            switch (codec)
+            switch (effectiveCodec)
             {
                 case TtcCodec.Lzham:
                     payload = TtcCompress.Compress(encoded);
@@ -151,15 +154,21 @@ namespace AeroSceneryNG.Ttc
             byte[] header = new byte[HeaderSize];
             TtcBinary.WriteU32(header, 0, Magic);
             TtcBinary.WriteU32(header, 4, Version);
-            TtcBinary.WriteU32(header, 8, (uint)level);
+            // u32[8] = extra/level. FS4 DXT1 uses the real quad level. The mobile ETC2
+            // path that is confirmed to render (the magenta full-pyramid test) carries 0
+            // here, so keep ETC2 at 0 instead of forcing the DXT1 level convention on it.
+            TtcBinary.WriteU32(header, 8, formatId == FormatEtc2 ? 0u : (uint)level);
             TtcBinary.WriteU32(header, 12, (uint)payload.Length);
             TtcBinary.WriteU32(header, 16, (uint)encoded.Length);
             TtcBinary.WriteU32(header, 20, (uint)width);
             TtcBinary.WriteU32(header, 24, (uint)height);
             TtcBinary.WriteU32(header, 28, (uint)mipCount);
             TtcBinary.WriteU32(header, 32, (uint)formatId);
-            TtcBinary.WriteU32(header, 36, 0);
-            TtcBinary.WriteU32(header, 40, 0);
+            // Flags copied from a standard FS Global ETC2 tile:
+            //   0x24 = 0x00410101, 0x28 = 0
+            // DXT textures keep the reference converter's colour flags.
+            TtcBinary.WriteU32(header, 36, formatId == FormatEtc2 ? 0x00410101u : 0xFFFFFFFFu);
+            TtcBinary.WriteU32(header, 40, formatId == FormatEtc2 ? 0u : 0xFFFFFFFFu);
 
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);

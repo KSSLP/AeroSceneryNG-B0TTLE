@@ -104,6 +104,13 @@ namespace AeroSceneryNG.Core
                 ["同时生成地形高程（DEM，电脑版）"] = "Also generate terrain elevation (DEM, desktop)",
                 ["Level 10 · 输出到 scenery/elevation 目录，需勾选安装才会复制进游戏"] =
                     "Level 10 · written to scenery/elevation; enable install to copy it into the sim",
+                ["Level 10 默认；L11–L13 为实验高精度。输出到 scenery/elevation，需勾选安装才会复制进游戏"] =
+                    "Level 10 by default; L11–L13 are experimental high-resolution. Written to scenery/elevation; enable install to copy it into the sim",
+                ["地形 L{0}"] = "Terrain L{0}",
+                ["地形精度"] = "Terrain detail",
+                ["建筑体块（OSM，实验）"] = "Building blocks (OSM, experimental)",
+                [" + 建筑体块"] = " + buildings",
+                ["高程  L{0}{1}"] = "Elevation  L{0}{1}",
                 ["电脑版 · DXT1 纹理 · 最高 Level 15 / 影像 Z19"] =
                     "Desktop · DXT1 · up to Level 15 / imagery Z19",
                 ["手机版 · ETC2 纹理 · 最高 Level 14 / 影像 Z17"] =
@@ -150,8 +157,8 @@ namespace AeroSceneryNG.Core
                     "Left-drag to select · click cells to fine-tune · right-drag to pan · wheel to zoom",
                 ["放大"] = "Zoom in",
                 ["缩小"] = "Zoom out",
-                ["AeroScenery NG · 多线程下载 · LZHAM / ETC2"] =
-                    "AeroScenery NG · multi-threaded download · LZHAM / ETC2",
+                ["AeroScenery NG · 多线程下载 · zlib / LZHAM / ETC2"] =
+                    "AeroScenery NG · multi-threaded download · zlib / LZHAM / ETC2",
 
                 // Task page
                 ["←  返回配置"] = "←  Back to setup",
@@ -233,6 +240,15 @@ namespace AeroSceneryNG.Core
                 ["如果手机通过 USB 挂载为磁盘，可填写 Android/data/com.aerofly.aeroflyfsg1/files；否则先输出到电脑再复制。"] =
                     "If the phone is mounted as a drive over USB, use Android/data/com.aerofly.aeroflyfsg1/files; otherwise generate on the PC and copy afterwards.",
                 ["附加输出"] = "Extra output",
+                ["建筑数据（可选）"] = "Building data (optional)",
+                ["OSM/Overpass 不可达时，可选择本地 Overpass JSON 或 OSM PBF（.osm.pbf）；生成建筑体块时优先使用本地文件。"] =
+                    "If OSM/Overpass is unreachable, select a local Overpass JSON or OSM PBF (.osm.pbf); local files take priority.",
+                ["选择建筑轮廓文件"] = "Select building footprint file",
+                ["下载 OSM 数据"] = "Download OSM data",
+                ["请先在地图上框选区域"] = "Select an area on the map first",
+                ["检测到多个离线 PBF，请在设置中选择对应的城市文件"] = "Multiple offline PBF files found; choose the matching city file in Settings",
+                ["已下载 {0} 个建筑轮廓"] = "Downloaded {0} building footprints",
+                ["未获取到建筑轮廓：{0}"] = "No building footprints received: {0}",
                 ["同时保存未处理原图（PNG）"] = "Also save unprocessed source images (PNG)",
                 ["每块 2048×2048 的原始拼接图单独保存，方便外部修图或留档；默认关闭。"] =
                     "Save each raw 2048×2048 mosaic for external editing or archiving. Off by default.",
@@ -288,7 +304,14 @@ namespace AeroSceneryNG.Core
                     "Preparing: {0} tiles · {1} converters · {2} download threads…",
                 ["跳过已完成 {0}"] = "Skipped {0}",
                 ["下载 {0}"] = "Downloading {0}",
+                ["下载源图 {0} 张…"] = "Fetching {0} source images…",
+                ["下载源图 {0}/{1}…"] = "Fetching source images {0}/{1}…",
+                ["下载 OSM 建筑轮廓…"] = "Downloading OSM building footprints…",
+                ["读取 OSM 建筑轮廓…"] = "Reading OSM building footprints…",
+                ["建筑轮廓下载失败：{0}"] = "Building footprint download failed: {0}",
+                ["建筑轮廓读取失败：{0}"] = "Building footprint read failed: {0}",
                 ["失败 {0}：{1}"] = "Failed {0}: {1}",
+                ["生成地形高程 L{0}：0 / {1}…"] = "Generating terrain L{0}: 0 / {1}…",
                 ["生成地形高程：0 / {0}…"] = "Generating elevation: 0 / {0}…",
                 ["高程 {0} / {1}：{2}"] = "Elevation {0} / {1}: {2}",
                 ["高程 {0}：{1}"] = "Elevation {0}: {1}",

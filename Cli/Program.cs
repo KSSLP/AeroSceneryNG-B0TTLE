@@ -6,8 +6,10 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Text.Json;
 using AeroSceneryNG.Core;
 using AeroSceneryNG.Ttc;
+using AeroSceneryNG.Tth;
 using SixLabors.ImageSharp;
 
 namespace AeroSceneryNG.Cli
@@ -43,9 +45,19 @@ namespace AeroSceneryNG.Cli
                 return RunBenchmark(GetInt(options, "bench", 16));
             }
 
+            if (options.ContainsKey("dl-bench"))
+            {
+                return await RunDownloadBenchAsync(options).ConfigureAwait(false);
+            }
+
             if (options.ContainsKey("verify"))
             {
                 return Verify(Get(options, "verify"));
+            }
+
+            if (options.ContainsKey("export-buildings"))
+            {
+                return ExportBuildings(options);
             }
 
             string bbox = Get(options, "bbox");
@@ -142,14 +154,17 @@ namespace AeroSceneryNG.Cli
                 FsgDirectory = Get(options, "fsg-dir", null),
                 PackageTme = !options.ContainsKey("no-tme"),
                 GenerateElevation = options.ContainsKey("elevation"),
+                ElevationLevel = Math.Clamp(GetInt(options, "elevation-level", 10), 10, 13),
+                GenerateBuildings = options.ContainsKey("buildings") || options.ContainsKey("buildings-file"),
+                BuildingsFile = Get(options, "buildings-file", null),
                 SaveOriginalImages = options.ContainsKey("originals"),
                 OriginalImagesDirectory = Get(options, "originals-dir",
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AeroSceneryNG", "originals")),
                 SceneryName = Get(options, "name", "MyScenery"),
                 SkipExisting = !options.ContainsKey("force"),
-                DownloadThreads = GetInt(options, "download-threads", 64),
+                DownloadThreads = GetInt(options, "download-threads", 128),
                 WorkerThreads = GetInt(options, "workers", 0),
-                Codec = ParseCodec(Get(options, "ttc-codec", "lzham")),
+                Codec = ParseCodec(Get(options, "ttc-codec", "zlib")),
                 Tuning = new ImageTuningOptions
                 {
                     Enabled = options.ContainsKey("tune") || options.ContainsKey("brightness") || options.ContainsKey("contrast")
@@ -205,6 +220,56 @@ namespace AeroSceneryNG.Cli
             }
         }
 
+        private static int ExportBuildings(Dictionary<string, string> options)
+        {
+            string source = Get(options, "export-buildings", null);
+            string bbox = Get(options, "bbox", null);
+            if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(bbox))
+            {
+                return Fail("--export-buildings 需要 --bbox north,south,east,west", 2);
+            }
+
+            string[] p = bbox.Split(',');
+            if (p.Length != 4)
+            {
+                return Fail("--bbox 需要 north,south,east,west", 2);
+            }
+
+            double north = ParseDouble(p[0]);
+            double south = ParseDouble(p[1]);
+            double east = ParseDouble(p[2]);
+            double west = ParseDouble(p[3]);
+
+            string error;
+            List<BuildingFootprint> list;
+            if (source.EndsWith(".pbf", StringComparison.OrdinalIgnoreCase))
+            {
+                list = OsmPbf.Load(source, north, south, east, west, out error);
+            }
+            else
+            {
+                list = OsmBuildings.LoadFile(source);
+                error = OsmBuildings.LastError;
+                list = list.Where(b => b.MaxLat >= south && b.MinLat <= north && b.MaxLon >= west && b.MinLon <= east).ToList();
+            }
+
+            if (list.Count == 0)
+            {
+                return Fail("建筑轮廓为空：" + (error ?? "无匹配建筑"), 3);
+            }
+
+            string outPath = Get(options, "out", Path.ChangeExtension(source, ".buildings.json"));
+            var dto = list.Select(b => new
+            {
+                lon = b.Lon,
+                lat = b.Lat,
+                height = b.Height
+            }).ToArray();
+            File.WriteAllText(outPath, JsonSerializer.Serialize(dto, new JsonSerializerOptions { WriteIndented = false }));
+            Console.WriteLine($"建筑 {list.Count} 个 → {outPath}（{new FileInfo(outPath).Length:N0} B）");
+            return 0;
+        }
+
         private static void Help()
         {
             Console.WriteLine("AeroScenery NG CLI — 在线影像 → Aerofly FS4 / FSG 地景");
@@ -220,18 +285,22 @@ namespace AeroSceneryNG.Cli
             Console.WriteLine("  --install <目录>            复制 FS4 结果到 Aerofly 场景目录");
             Console.WriteLine("  --fsg-dir <目录>            复制 fsg_scenery_* 到手机工作目录");
             Console.WriteLine("  --no-tme                    不生成 _images.tme");
-            Console.WriteLine("  --elevation                 同时生成 Level 10 地形高程 .tth（Terrarium DEM）");
+            Console.WriteLine("  --elevation                 同时生成地形高程 .tth（Terrarium DEM）");
+            Console.WriteLine("  --elevation-level N         高程级别 10–13（默认 10；11+ 为实验高精度）");
+            Console.WriteLine("  --buildings                 把 OSM 建筑轮廓烘焙成 2.5D 体块（实验，需 --elevation）");
+            Console.WriteLine("  --buildings-file <json>     使用本地 Overpass JSON 或 OSM PBF(.osm.pbf)，跳过建筑轮廓下载");
             Console.WriteLine("  --originals                 同时保存未处理 2048² 原图 PNG（默认关闭）");
             Console.WriteLine("  --originals-dir <目录>      原图输出目录（默认 文档\\AeroSceneryNG\\originals）");
             Console.WriteLine("  --workers N                 编码线程（默认 CPU/2，最多 6）");
-            Console.WriteLine("  --download-threads N        下载并发（默认 64）");
+            Console.WriteLine("  --download-threads N        下载并发（默认 128）");
             Console.WriteLine("  --force                     不跳过已存在的瓦片");
             Console.WriteLine("  --cache <目录>              瓦片缓存目录（默认 %LOCALAPPDATA%\\AeroSceneryNG\\tilecache）");
             Console.WriteLine("  --key <天地图密钥>  --mapbox <令牌>");
             Console.WriteLine("  --dry-run                   只列出区块");
             Console.WriteLine("  --bench [瓦片数]            合成影像编码基准");
+            Console.WriteLine("  --dl-bench N                下载吞吐基准（配合 --bbox/--zoom/--source）");
             Console.WriteLine("  --verify <目录|文件>        解析并校验 .ttc");
-            Console.WriteLine("  --ttc-codec zlib|lzham       TTC 压缩方式（默认 lzham；zlib 兼容性最好）");
+            Console.WriteLine("  --ttc-codec zlib|lzham       TTC 压缩方式（默认 zlib 快速；lzham 体积更小）");
             Console.WriteLine("  --png <.ttc>                把瓦片解码为同名 .png 预览");
             Console.WriteLine("  --tth <file>                查看官方 .tth 高程瓦片（可加 --tth-png / --tth-raw）");
             Console.WriteLine("  --tth-gen                   从 Terrarium DEM 生成高程瓦片");
@@ -485,6 +554,80 @@ namespace AeroSceneryNG.Cli
         {
             Console.WriteLine(message);
             return code;
+        }
+
+        /// <summary>Download-only benchmark: measures source-tile throughput without composing or encoding.</summary>
+        private static async Task<int> RunDownloadBenchAsync(Dictionary<string, string> options)
+        {
+            string bbox = Get(options, "bbox");
+            if (string.IsNullOrWhiteSpace(bbox))
+            {
+                return Fail("--dl-bench 需要 --bbox north,south,east,west", 2);
+            }
+
+            string[] parts = bbox.Split(',');
+            if (parts.Length != 4)
+            {
+                return Fail("--bbox 需要 north,south,east,west", 2);
+            }
+
+            double north = ParseDouble(parts[0]);
+            double south = ParseDouble(parts[1]);
+            double east = ParseDouble(parts[2]);
+            double west = ParseDouble(parts[3]);
+
+            string sourceId = Get(options, "source", "amap_sat");
+            MapSources.TiandituKey = Get(options, "key", MapSources.TiandituKey);
+            MapSources.MapboxKey = Get(options, "mapbox", MapSources.MapboxKey);
+            MapSource source = MapSources.Get(sourceId);
+            if (source == null)
+            {
+                return Fail("未知图源: " + sourceId, 2);
+            }
+
+            int zoom = GetInt(options, "zoom", 12);
+            int threads = GetInt(options, "download-threads", 128);
+            int count = Math.Max(1, GetInt(options, "dl-bench", 256));
+            string cacheRoot = Get(options, "cache", Path.Combine(Path.GetTempPath(), "asng-dl-bench"));
+
+            int x0 = TileMath.LonToTileX(west, zoom);
+            int x1 = TileMath.LonToTileX(east, zoom);
+            int y0 = TileMath.LatToTileY(north, zoom);
+            int y1 = TileMath.LatToTileY(south, zoom);
+            var coords = new List<(int X, int Y)>();
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    coords.Add((x, y));
+                }
+            }
+
+            count = Math.Min(count, coords.Count);
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                "下载基准：{0} · Z{1} · {2} 个瓦片 · {3} 并发 · 缓存 {4}",
+                source.Name, zoom, count, threads, cacheRoot));
+
+            using (var cache = new ImageryCache(cacheRoot, threads))
+            using (var cts = new CancellationTokenSource())
+            {
+                var sw = Stopwatch.StartNew();
+                var tasks = coords.Take(count)
+                    .Select(c => cache.GetTileBytesAsync(source, zoom, c.X, c.Y, cts.Token))
+                    .ToArray();
+                byte[][] results = await Task.WhenAll(tasks).ConfigureAwait(false);
+                sw.Stop();
+
+                long bytes = results.Sum(b => (long)b.Length);
+                double seconds = Math.Max(0.001, sw.Elapsed.TotalSeconds);
+                Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                    "完成：{0:F2} MB / {1:F2}s = {2:F2} MB/s · 平均 {3:F1} KB/瓦片",
+                    bytes / 1048576.0, seconds, bytes / 1048576.0 / seconds,
+                    bytes / 1024.0 / Math.Max(1, results.Length)));
+                Console.WriteLine("缓存: " + cacheRoot);
+            }
+
+            return 0;
         }
 
         /// <summary>Encoding benchmark on synthetic imagery: RGBA → DXT1/ETC2 + mips + LZHAM + TTC.</summary>

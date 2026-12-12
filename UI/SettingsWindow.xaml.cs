@@ -74,6 +74,7 @@ namespace AeroSceneryNG.UI
                 SaveOriginalCheck.IsChecked = s.SaveOriginalImages;
                 OriginalPanel.IsEnabled = s.SaveOriginalImages;
                 OriginalBox.Text = s.OriginalImagesDirectory ?? "";
+                BuildingsFileBox.Text = s.BuildingsFile ?? "";
                 DarkThemeRadio.IsChecked = s.IsDarkTheme;
                 LightThemeRadio.IsChecked = !s.IsDarkTheme;
                 ChineseRadio.IsChecked = !string.Equals(s.Language, Loc.English, StringComparison.OrdinalIgnoreCase);
@@ -201,6 +202,20 @@ namespace AeroSceneryNG.UI
             if (chosen != null) OriginalBox.Text = chosen;
         }
 
+        private void BrowseBuildings_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = Loc.T("选择建筑轮廓文件"),
+                Filter = "OSM 数据 (*.pbf;*.osm.pbf;*.json)|*.pbf;*.osm.pbf;*.json|所有文件 (*.*)|*.*",
+                CheckFileExists = true
+            };
+            if (dialog.ShowDialog(this) == true)
+            {
+                BuildingsFileBox.Text = dialog.FileName;
+            }
+        }
+
         private static string PickFolder(string title, string initial)
         {
             var dialog = new Microsoft.Win32.OpenFolderDialog
@@ -243,6 +258,7 @@ namespace AeroSceneryNG.UI
             vm.AutoCleanCache = AutoCleanCheck.IsChecked == true;
             vm.SaveOriginalImages = SaveOriginalCheck.IsChecked == true;
             vm.OriginalImagesDirectory = (OriginalBox.Text ?? "").Trim();
+            vm.BuildingsFile = (BuildingsFileBox.Text ?? "").Trim();
 
             AppSettings s = vm.Settings;
             s.EnableImageProcessing = ProcessingCheck.IsChecked == true;

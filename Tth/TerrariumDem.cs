@@ -118,7 +118,9 @@ namespace AeroSceneryNG.Tth
                 response.EnsureSuccessStatusCode();
                 bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
                 Directory.CreateDirectory(dir);
-                string tmp = file + ".tmp";
+                // Unique temp name: several elevation tiles in one job share the same DEM
+                // source tiles, and a fixed ".tmp" collided ("being used by another process").
+                string tmp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 await File.WriteAllBytesAsync(tmp, bytes, ct).ConfigureAwait(false);
                 File.Move(tmp, file, true);
             }

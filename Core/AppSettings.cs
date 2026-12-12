@@ -32,6 +32,12 @@ namespace AeroSceneryNG.Core
 
         /// <summary>Also generate AFS4 terrain elevation (.tth) from the Terrarium DEM.</summary>
         public bool GenerateElevation { get; set; }
+        /// <summary>Elevation grid level: 10 stock, 11–13 experimental high-resolution.</summary>
+        public int ElevationLevel { get; set; } = 10;
+        /// <summary>Burn approximate OSM building blocks into TTH (experimental 2.5D).</summary>
+        public bool GenerateBuildings { get; set; }
+        /// <summary>Optional local Overpass JSON; skipped network building download when set.</summary>
+        public string BuildingsFile { get; set; } = "";
         public string SceneryName { get; set; }
 
         /// <summary>Dark or Light.</summary>
@@ -87,7 +93,7 @@ namespace AeroSceneryNG.Core
 
         public AppSettings()
         {
-            SourceId = "bing";
+            SourceId = "amap_sat";
             ImageZoom = -1;
             LevelZooms = new Dictionary<int, int>();
             Levels = new[] { 12, 13, 14 };
@@ -99,10 +105,13 @@ namespace AeroSceneryNG.Core
             InstallIntoScenery = true;
             PackageTme = true;
             GenerateElevation = false;
+            ElevationLevel = 10;
+            GenerateBuildings = false;
+            BuildingsFile = "";
             SceneryName = "MyScenery";
             Theme = "Dark";
             Language = "zh";
-            DownloadThreads = 64;
+            DownloadThreads = 128;
             WorkerThreads = 0;
             SkipExistingTiles = true;
             GridLevel = 12;
@@ -111,7 +120,7 @@ namespace AeroSceneryNG.Core
             AutoCleanCache = true;
             SaveOriginalImages = false;
             OriginalImagesDirectory = Path.Combine(docs, "AeroSceneryNG", "originals");
-            UseLzham = true;
+            UseLzham = false;
             EnableImageProcessing = false;
             WaterTintEnabled = false;
             WaterTintColor = "#1B4F8A";
@@ -203,7 +212,7 @@ namespace AeroSceneryNG.Core
         {
             string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
 
-            if (string.IsNullOrEmpty(SourceId)) SourceId = "bing";
+            if (string.IsNullOrEmpty(SourceId)) SourceId = "amap_sat";
             if (Levels == null || Levels.Length == 0) Levels = new[] { 12, 13, 14 };
             LevelZooms = LevelZooms ?? new Dictionary<int, int>();
 
@@ -224,9 +233,11 @@ namespace AeroSceneryNG.Core
             if (double.IsNaN(LastLon) || Math.Abs(LastLon) > 180) LastLon = 116.4074;
 
             if (ImageZoom != -1 && (ImageZoom < 8 || ImageZoom > 19)) ImageZoom = -1;
-            DownloadThreads = Math.Clamp(DownloadThreads, 1, 128);
+            DownloadThreads = Math.Clamp(DownloadThreads, 1, 256);
             WorkerThreads = Math.Clamp(WorkerThreads, 0, 16);
             GridLevel = Math.Clamp(GridLevel, 9, 14);
+            ElevationLevel = Math.Clamp(ElevationLevel, 10, 13);
+            BuildingsFile = BuildingsFile ?? "";
             CacheLimitMb = Math.Clamp(CacheLimitMb, 0, 102400);
             CacheDirectory = CacheDirectory ?? "";
             if (string.IsNullOrWhiteSpace(OriginalImagesDirectory))

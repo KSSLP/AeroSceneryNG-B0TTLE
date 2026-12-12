@@ -7,9 +7,9 @@ AeroFly FS 4 / AeroFly FS Global 地景生成器，用 C# 与 WPF 重写。目�
 - 矩形批量框选 + 网格单击微调，已制作区块自动用绿色标记
 - 一次生成多个 AFS 级别，每个级别可单独指定影像细节（ZL）
 - 同时输出 FS4（桌面 DXT1）与 FSG（手机 ETC2），或只出其中一种
-- 64 线程下载（可调到 128）+ HTTP/2 + HTTP Range 断点续传；TTC 编码多线程
+- 128 线程下载（可调到 256）+ HTTP/2 + 流式 `.part` 断点续传；TTC 编码多线程
 - 缓存目录可迁移、容量上限可设，超限自动清理最旧瓦片
-- 官方 TTC 容器、zlib / LZHAM 两种载荷、自动打包 `_images.tme`
+- 官方 TTC 容器；DXT1 默认 zlib、ETC2 固定 LZHAM；自动打包 `dlc_scenery_<name>.tme`
 - 可选额外保存未压缩的 2048×2048 PNG 原图，方便外部修图
 - 内置约 10 个图源，支持天地图 / Mapbox 密钥与自定义 XYZ
 - CLI 可脚本化，方便批量出图
@@ -41,10 +41,10 @@ dotnet publish AeroSceneryNG.csproj -c Release -r win-x64 --self-contained true 
 ## 2. 界面流程
 
 1. **选择制作区域**：左键拖拽 = 矩形批量框选；单击 = 按当前微调网格（L9–L14，默认 L12）加/减一格。卡片会即时显示经纬度范围、网格格数、实际 AFS 瓦片数和预计体积。地图上绿色覆盖表示输出目录里已经做过的区块，方便续做和补漏。
-2. **影像图源与目标**：选图源；目标选 `电脑 FS4`、`手机 FSG` 或 `两者都要`。目标下方有 **「同时生成地形高程（DEM，电脑版）」** 开关，勾选后整套地景会自带 Level 10 高程。
+2. **影像图源与目标**：选图源；目标选 `电脑 FS4`、`手机 FSG` 或 `两者都要`。目标下方有 **「同时生成地形高程（DEM，电脑版）」** 开关；勾选后可选地形精度 `L10`（默认，和官方一致）到 `L13`（实验高精度，约 2.4 m/像素），还可勾选 **建筑体块（OSM，实验）** 把建筑轮廓烘成 2.5D 体块；旁边的 **下载** 按钮会按当前选区自动从 Overpass 拉取并缓存建筑轮廓，不需要手动找文件。
 3. **输出级别**：勾选需要的 AFS 级别（9–15）。每一行右侧的 `− / 自动 / +` 是该级别单独的影像细节；点中间「自动」恢复 `级别 + 3`。级别应当连续，不要跳级。选 `手机 FSG` 或 `两者都要` 时，Level 15 会自动置灰并取消勾选。
 4. **统一影像细节**：不想逐级设置时，用这个滑块统一覆盖；拖动滑块会按 `ZL − 3` 自动勾选输出级别，并保留从当前最低级别到最高级别的连续区间（例如原 L12–L14 拖到 ZL18 → L12–L15）。每一级右侧会同步显示实际使用的 Z 值。
-5. **生成选项**：地景名、下载线程、跳过已存在瓦片、LZHAM、自动 TME、输出目录、生成后安装。
+5. **生成选项**：地景名、下载线程（默认 128）、跳过已存在瓦片、LZHAM（仅影响桌面 DXT1；默认关闭，zlib 更快）、自动 TME、输出目录、生成后安装。手机 ETC2 固定使用 LZHAM，不受此开关影响。
 6. 点 **开始生成**。界面会自动切到 **任务详情** 页：左侧是总进度、四步阶段（准备 / 下载与转换 / 安装与打包 / 完成）、下载与转换统计、实时日志；右侧是任务信息和 `打开输出目录 / 取消任务 / 重新生成 / 返回配置`。下载、转换、安装仍然在同一个后台任务里连续执行，只是展示分开，不再停留在配置页。
 
 ### 设置与影像处理
@@ -62,13 +62,13 @@ dotnet publish AeroSceneryNG.csproj -c Release -r win-x64 --self-contained true 
 
 | id | 名称 | 密钥 | 备注 |
 | --- | --- | --- | --- |
-| `bing` | 必应卫星 | 否 | 全球覆盖稳定，默认 |
+| `bing` | 必应卫星 | 否 | 全球覆盖稳定，部分网络下不可达 |
 | `google` | 谷歌卫星 | 否 | 国内可能需要代理 |
 | `esri` | Esri 高清影像 | 否 | World Imagery |
 | `esri_clarity` | Esri Clarity | 否 | 城市区域更清晰 |
 | `sentinel2` | Sentinel-2 无云 | 否 | 全球免密钥，分辨率较低 |
 | `tianditu_img` | 天地图·影像 | 是 | 国内合规图源，需申请 key |
-| `amap_sat` | 高德卫星 | 否 | 国内访问快 |
+| `amap_sat` | 高德卫星 | 否 | 国内访问快，默认 |
 | `tencent_sat` | 腾讯卫星 | 否 | 国内访问快 |
 | `mapbox_sat` | Mapbox 卫星 | 是 | 画质好，需 access token |
 | `yandex_sat` | Yandex 卫星 | 否 | 部分地区细节好 |
@@ -103,21 +103,22 @@ dotnet publish AeroSceneryNG.csproj -c Release -r win-x64 --self-contained true 
 
 ```
 <输出目录>\fsg\
-  fsg_scenery_BeijingDemo\
-    fsg_scenery_BeijingDemo_images\
-      scenery\images\map_09_d280_9f00\*.ttc
-<输出目录>\BeijingDemo_images.tme
+  dlc_scenery_BeijingDemo\
+    scenery\images\map_09_d280_9f00.ttc
+<输出目录>\dlc_scenery_BeijingDemo.tme
 ```
 
-安装：把 `BeijingDemo_images.tme` 复制到
+安装：把 `dlc_scenery_BeijingDemo.tme` 复制到
 
 ```
 /storage/emulated/0/Android/data/com.aerofly.aeroflyfsg1/files/
 ```
 
-或把 `fsg_scenery_BeijingDemo_images` 文件夹放进同一位置（TME 本质就是 ZIP）。
+TME 是 Store 的 ZIP，内部根目录与文件名一致，TTC 平铺在 `scenery/images/` 下（以标准 `dlc_scenery_test.tme` 为准）。
 
 > 手机端只认 **ETC2**，桌面端只认 **DXT1**；两者不能混用。FSG 官方支持到 AFS Level 14（约 ZL17），更高精度的瓦片游戏不会加载。这也是旧工具在手机上「最多到 ZL16」的根本原因之一：旧流程既可能写错纹理格式，又常常把 Level 14 以上的图塞给手机。本工具在 FSG 目标下会把级别钳制到 14、影像细节钳制到 17。
+
+仓库里的 `samples` 是早期生成示例，仅用于检查 TTC 结构；其 `_images.tme` 命名已被 v2.41 的 `dlc_scenery_<name>.tme` 取代，不要直接用于 FSG。
 
 ---
 
@@ -155,32 +156,35 @@ dotnet run --project Cli\AeroSceneryNG.Cli.csproj -c Release -- --verify demoout
 - `--levels 12,13,14`：AFS 级别，逗号分隔
 - `--level-zooms 12:13,14:17`：每个级别的影像 ZL；优先级高于 `--zoom`
 - `--target fs4|fsg|both`；`both` 共用手机端上限（Level 14 / 影像 Z17）
-- `--ttc-codec zlib|lzham`：默认 `lzham`；`zlib` 为兼容模式
+- `--ttc-codec zlib|lzham`：仅影响桌面 DXT1，默认 `zlib`（快）；ETC2 固定 LZHAM
 - `--workers`：TTC 编码线程；`--download-threads`：下载并发
 - `--force`：不跳过已存在的瓦片
-- `--no-tme`：不打包 FSG 的 `_images.tme`
+- `--no-tme`：不打包 FSG 的 `dlc_scenery_<name>.tme`
 - `--install --fsg-dir <path>`：生成后复制
 - `--tune`：启用影像处理；也可只给下面任意一项
 - `--brightness --contrast --saturation --sharpness`：−100..100
 - `--red --green --blue`：通道增益，−100..100
 - `--water`：统一水体颜色；`--water-color #RRGGBB`、`--water-strength 0..100`
 - `--originals`：额外保存未调色的 2048×2048 PNG 原图；`--originals-dir <path>` 指定目录
-- `--download-threads`：默认 64，最大 128；实际速度主要受图源服务器和本地网络限制
+- `--download-threads`：默认 128，最大 256；实际速度主要受图源服务器和本地网络限制
+- `--dl-bench N`：只测下载，打印 N 个源瓦片的 MB/s 与平均大小，用于排查网络/图源
 
 ---
 
 ## 5. 性能
 
-16 核测试机，2048×2048、12 级 mip、LZHAM 载荷：
+16 核测试机，2048×2048、12 级 mip、zlib 载荷：
 
 | 编码 | 1 线程 | 8 线程 | 16 线程 |
 | --- | ---: | ---: | ---: |
-| DXT1（FS4） | 581 ms/瓦片 | 116 ms/瓦片 | 81 ms/瓦片 |
-| ETC2（FSG） | 7909 ms/瓦片 | 1613 ms/瓦片 | 1284 ms/瓦片 |
+| DXT1（FS4） | 约 580 ms/瓦片 | 约 116 ms/瓦片 | 约 81 ms/瓦片 |
+| ETC2（FSG） | 约 7.9 s/瓦片 | 约 1.6 s/瓦片 | 约 1.3 s/瓦片 |
 
-真实网络端到端（北京，11 个区块，L12–14，DXT1 + ETC2，含下载与 TME）：**29 秒，46 MB**。
+真实网络端到端（16 个 L9 区块，高德 Z12，DXT1，含下载、拼接、编码、清单）：**5.5 秒，33.2 MB，约 6.0 MB/s 输出 / 4.85 MB/s 下载**。优化前同一区域约 10.5 秒 / 1.1 MB/s。
 
-ETC2 编码明显比 DXT1 重，这是手机纹理压缩本身的代价；只做 FS4 时速度非常快。低配机器可以在界面里把下载线程降到 4–8，编码线程保持默认（`CPU/2`，2–6）。
+下载器本身的裸吞吐（`--dl-bench 450`，高德 Z12）约 **11.9 MB/s**，所以端到端瓶颈是拼接 + 编码，不是网络。默认 128 下载线程、`CPU*3/4`（2–12）转换线程；低配机器可把下载线程降到 8–16，转换线程保持默认。
+
+> 5 MB/s 是测试网络下的结果，实际速度取决于图源、地区、线路和 CPU。Bing 在部分网络不可达，默认图源已改为高德；可在界面里换 Esri / 天地图等。
 
 ---
 
@@ -192,7 +196,7 @@ TTC 是 256 字节头 + `tmcompress` 块：
 - 格式号：`10` DXT1、`12` DXT5、`21` ETC2
 - 载荷：64 字节 `tmcompress` 头（magic `0xA810BEF4`）+ LZHAM 或 zlib 流
 
-默认使用 **LZHAM**，因为同样画质下体积比 zlib 小约 10%，且容器结构与官方 `tmcompress` 块一致；生成的 LZHAM TTC 已用独立的 AeroflyConv 解码器验证可读。参考实现（chrispriv 的 aeroscenery-mod）写的是 zlib，如果遇到极老版本不认 LZHAM，可在界面取消「LZHAM 压缩」或加 `--ttc-codec zlib` 切换。
+桌面 **DXT1 默认 zlib**（编码/解码更快）；手机 **ETC2 固定 LZHAM**，这是标准 FSG 移动端 TTC 的实际格式，不能用 zlib 替代。桌面 DXT1 可在界面勾选「LZHAM 压缩」或加 `--ttc-codec lzham` 切换。生成的 LZHAM TTC 已用独立 AeroflyConv 解码器验证可读。
 
 官方商店地景里的 `map_*.ttc` 使用 Basis Universal（格式号 `0x12345671/72`），不是 DXT/ETC2。这类文件本工具只做识别、不做解码；自己生成的地景不依赖它们。
 
@@ -237,23 +241,73 @@ AFS4 的高程瓦片是 `scenery\elevation\maph_LL_XXXX_YYYY.tth`，格式已从
 ```powershell
 AeroSceneryNG.Cli.exe --tth-gen --level 10 --grid 843,637 --out maph_10_d2c0_9f40.tth
 AeroSceneryNG.Cli.exe --tth maph_10_d2c0_9f40.tth --tth-png
+# 高精度地形 + OSM 建筑体块（实验）
+AeroSceneryNG.Cli.exe --bbox 39.98,39.90,116.42,116.30 --levels 9 --source amap_sat --zoom 12 `
+  --elevation --elevation-level 12 --buildings --out hires
+# 离线建筑轮廓（Overpass JSON）
+AeroSceneryNG.Cli.exe ... --buildings-file buildings.json
 ```
 
 `--grid` 是 AFS 网格索引；例如北京 `843,637` 对应 `maph_10_d2c0_9f40`。用 Terrarium DEM（免密钥）生成后与官方同瓦片比较，平均误差约 **0.57 m**，结构、压缩比一致（官方 839,878 B，生成 848,212 B）。
 
-图形界面已接入：在「2 影像图源与目标」目标选择下方勾选 **同时生成地形高程（DEM，电脑版）**，生成影像时会按选区自动生成 `output\fs4\scenery\elevation\maph_10_*.tth`，和 `output\fs4\scenery\images` 组成一套完整 FS4 地景；勾选「生成后安装」时会复制到 `文档\Aerofly FS 4\scenery\elevation`。命令行对应 `--elevation`。高程瓦片固定使用 Level 10（与官方自带数据一致），与影像级别无关。
+图形界面已接入：在「2 影像图源与目标」目标选择下方勾选 **同时生成地形高程（DEM，电脑版）**，生成影像时会按选区自动生成 `output\fs4\scenery\elevation\maph_LL_*.tth`，和 `output\fs4\scenery\images` 组成一套完整 FS4 地景；勾选「生成后安装」时会复制到 `文档\Aerofly FS 4\scenery\elevation`。命令行对应 `--elevation`。
 
----
+**高精度（实验）**：地形精度可选 L10–L13。L10 为官方同款 1028² 网格，L12/L13 分别约为 9.5 m / 4.8 m 像素间距（40°N），瓦片数量按 4×/16× 增长，体积和耗时也近似按此增长；游戏引擎是否渲染 L10 以上尚未完全验证。L11–L13 的 `maph_*.tth` 仍是标准格式，可先用一两个瓦片在游戏里确认效果，再批量生成。
 
-## 9. 许可与声明
+**建筑体块（实验）**：勾选后用 OSM/Overpass 建筑轮廓，按每个 footprint 的平均地面高程抬升为平顶体块，写入同一份 TTH。它只是 2.5D 高度场，不是真 3D 模型，近距离会看到斜面/无立面，只适合中远距离城市轮廓。当前网络下 Overpass 可能返回 502/超时；失败时会记录错误并保留纯地形。设置里新增 **建筑数据（可选）**，可选择一个 Overpass JSON 文件，生成时优先使用本地文件；命令行对应 `--buildings-file <JSON>`。也可以先用可访问的网络/代理下载该 JSON 再生成。
 
-本项目原创代码采用 **MIT License**，见 `LICENSE`。第三方组件、算法和商标说明见 `THIRD-PARTY-NOTICES.md`，其中最重要的是：
+**内置下载（v2.36）**：勾选建筑体块后，旁边的「下载 OSM 数据」按钮会按当前选区向 Overpass 逐块请求建筑轮廓（自动尝试多个镜像），成功后保存为本地 JSON 并自动填入建筑数据路径，下次生成直接复用缓存，不再依赖网络。若所在网络访问 Overpass 不稳定，按钮会提示错误，此时仍可用下面的离线 PBF。
 
-- `SixLabors.ImageSharp 3.1.5` 使用 Six Labors Split License，不适用本项目的 MIT 许可。
-- LZHAM 算法来自 Rich Geldreich 的公有领域实现，C# 移植来自作者的 AeroflyConv 项目。
-- ETC2 编码器的 EAC 布局与表搜索参考了 etcpak（BSD-3-Clause）。
+## 离线 OSM PBF（v2.35）
 
-本项目是**非官方工具**，与 AeroFly / Aerofly FS 的开发商和发行商无关联。仓库不包含任何官方游戏 `.ttc` / `.tth`、图源缓存、API 密钥或下载的影像。使用者需自行遵守各图源的服务条款。
+除 Overpass JSON 外，设置里的「建筑数据（可选）」和 CLI 的 `--buildings-file` 现在也支持 OSM PBF（`.osm.pbf`）。推荐从 Geofabrik 或 BBBike 下载城市/省级提取，解析完全在本机完成，不依赖 Overpass：
 
+```bat
+AeroSceneryNG.Cli.exe --bbox 39.98,39.90,116.42,116.30 --levels 9 ^
+  --source amap_sat --zoom 12 --target fs4 --out hires ^
+  --elevation --elevation-level 12 --buildings ^
+  --buildings-file beijing.osm.pbf
+```
 
+PBF 解析器支持 raw/zlib Blob、DenseNodes、普通 Node 和 building way；会分两遍读取（先收集建筑 way 和节点 ID，再解析这些节点坐标），内存与建筑数量相关，而不是整个文件。城市级 20–50 MB 提取很合适；全国包会占用较多内存。没有 `height`/`building:levels` 的建筑默认按 6 m 处理，最高 300 m。建筑体块仍是 2.5D 高度场，不是 3D 模型。
+
+## TTC / ETC2 兼容性修复（v2.38）
+
+用一份标准 FS Global 移动端 `map_09_b700_8600.ttc` 逐字段对照后，确认移动端 ETC2 的容器格式是：
+
+- `0x08`（extra/level）= `0`；
+- `0x24` = `0x00410101`，`0x28` = `0`（不是桌面 DXT 的 `0xFFFFFFFF`）；
+- `0x100` 起必须是 64 字节 tmcompress 头 + **LZHAM**；标准移动端 TTC 不使用 zlib。
+
+v2.38 的 ETC2 写出已按上述标准固定：ETC2 强制 LZHAM、level 字段写 0、flags 写 `0x00410101/0`，tmcompress 头与标准文件逐字节一致。桌面 DXT1 仍保持参考转换器的颜色 flags 与 zlib。Android 0.9 同步该修复，并保留原生 NEON + ETC1 兼容块（ETC2 RGB 的子集）。
+
+重要：旧版本生成的 ETC2 TTC 不能复用。测试 0.9 时请卸载旧版、清除应用数据，或换一个未生成过的区域，否则“跳过已存在瓦片”会保留旧文件。
+
+## TME 打包修复（v2.41）
+
+用一份可正常显示的 `dlc_scenery_test.tme` 对照后确认：FSG 的 TME 必须是 **Store（ZIP method 0，不压缩）**，内部根目录与 TME 文件名（去掉 `.tme`）一致，并显式包含 `scenery/images/` 目录项；TTC 直接平铺在 `scenery/images/` 下，不再多一层 `map_09_*` 子目录。
+
+v2.38 及更早版本使用 Deflate（method 8）、根目录固定为 `fsg_scenery_<name>_images`，与 TME 文件名不一致，因此 FSG 可能完全不加载。v2.41 的 `TmePackager` / `SceneryBuilder` 已改为：
+
+- 输出 `<输出目录>\fsg\dlc_scenery_<name>\scenery\images\*.ttc`；
+- TME 文件名与内部根目录均为 `dlc_scenery_<name>`；
+- Store（`CompressionLevel.NoCompression`）；
+- 显式写入根目录、`scenery/`、`scenery/images/` 三个目录项；
+- TTC 平铺在 `<root>/scenery/images/` 下，不带 level-9 子目录；
+- TME 只打包本次选区生成的 TTC（`plans` 对应的 `FsgPath`），不再把输出目录里旧区域/旧地景名残留的瓦片一起打包；
+- 指定 FSG 目录时，会同时复制 `dlc_scenery_<name>` 文件夹和 `dlc_scenery_<name>.tme`。
+
+旧 TME 必须删除后重新生成；旧版 `fsg_scenery_*_images` 目录不要混用。
+
+## ETC2 level 字段修复（v2.42）
+
+v2.41 曾按一份诊断报告把 ETC2 TTC 头偏移 `0x08` 改成实际层级（9/10/11…），但实测移动端 ETC2 地形瓦片必须写 **0** 才能正常注册；写成实际层级后文件存在、解码正常，但游戏里不显示。
+
+v2.42 起：
+
+- ETC2：`0x08 = 0`，`0x24 = 0x00410101`，`0x28 = 0`，载荷固定 LZHAM；
+- DXT1：`0x08 = 实际层级`，不受影响；
+- 已用一份 L9 ETC2 瓦片逐字段验证：`fmt=0x15`、`u24=0x00410101`、`u28=0`、载荷 `40 00 00 00 F4 BE 10 A8…`。
+
+旧版 ETC2 TTC 仍会被“跳过已存在瓦片”保留，升级后必须清除旧输出或换区域重新生成。
 
