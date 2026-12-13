@@ -1,22 +1,34 @@
-# AeroScenery NG
-1.本项目原创代码采用 **MIT License**，见 `LICENSE`。第三方组件、算法和商标说明见 `THIRD-PARTY-NOTICES.md`，其中最重要的是：
+# AeroScenery NG - B0TTLE 分支
 
-- `SixLabors.ImageSharp 3.1.5` 使用 Six Labors Split License，不适用本项目的 MIT 许可。
-- LZHAM 算法来自 Rich Geldreich 的公有领域实现，C# 移植来自作者的 AeroflyConv 项目。
-- ETC2 编码器的 EAC 布局与表搜索参考了 etcpak（BSD-3-Clause）。
+**⚠️ 重要声明：**
+本项目是 [Serein949/AeroSceneryNG](https://github.com/Serein949/AeroSceneryNG) 的**第三方 Fork 分支**。本项目不是官方版本，主要由 KSSLP 维护，旨在优化中国大陆用户的网络环境和生成流程。
 
-本项目是**非官方工具**，与 AeroFly / Aerofly FS 的开发商和发行商无关联。仓库不包含任何官方游戏 `.ttc` / `.tth`、图源缓存、API 密钥或下载的影像。使用者需自行遵守各图源的服务条款。
+---
 
-2.本分支在AeroSceneryNG原有基础上做出如下改动：
+## 1. 版权与许可
+本分支的原创改动代码采用 **MIT License**，版权归 KSSLP (c) 2026 所有，详见 `LICENSE` 文件。
+第三方组件、算法说明见 `THIRD-PARTY-NOTICES.md`，主要依赖如下：
+- `SixLabors.ImageSharp 3.1.5` 使用 Six Labors Split License。
+- LZHAM 算法及其 C# 移植基于公有领域实现。
+- ETC2 编码器的 EAC 布局参考了 etcpak（BSD-3-Clause）。
 
-- 确保可用性
-- 删除mobile版本
-- 添加bing混合图源（带路网）
-- 自动打包选择（Bandizip、7-zip）
+本项目是**非官方工具**，与 AeroFly / Aerofly FS 的开发商（IPACS）无关联。仓库不包含任何官方游戏文件、图源缓存或密钥。使用者需自行遵守各图源的服务条款。
 
-3.使用须知：
+---
 
-- 需提前安装Aerofly Content Converter （无需Geoconvert）
-- 需在设置中开启“保留PNG”
-- 缓存上限设为1024MB（否则会很卡）
-- 选择图源“必应混合”可以看到包括路网的地图，但生成是注意换成别的图源
+## 2. B0TTLE 分支的独有改动
+基于原项目（Serein949/AeroSceneryNG v2.34），本分支做出了以下针对性的二次开发：
+- **图源增强**：新增必应混合图源（带路网）。*（注：建议用于选址参考，实际生成地景时请切换回纯卫星图，否则地景会包含扁平的道路标注文字）。*
+- **智能容错**：新增“图源无缝降级”机制，主图源下载失败时自动切换至备用图源。
+- **内置搜索**：新增高德地图多边形边界自动框选功能。
+- **打包优化**：移除内置打包，改为调用外部压缩软件（Bandizip / 7-Zip / WinRAR），彻底解决安卓端 TME 包解析失败的问题。
+- **流水线重构**：将下载与转换解耦（双阶段流水线），解决网络带宽跑不满的问题。
+- **精简体积**：删除了原项目中不再使用的 Mobile 版本代码。
+
+---
+
+## 3. 使用须知（必读）
+因本分支采用了**纯 C# 原生直写 TTC** 的生成逻辑（不再依赖官方 SDK），在使用前请务必确认：
+1. **无需安装**任何官方 SDK 中的Geoconvert、但仍需Content Converter。
+2. 请在界面的“设置”中，**务必勾选“同时保存未处理原图（PNG）”**。
+3. 建议将“缓存上限”设置为 **512MB - 1024MB**（过高会导致程序在拼图时内存占用过大甚至未响应）。
