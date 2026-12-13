@@ -35,13 +35,11 @@ namespace AeroSceneryNG.Core
         public int PackerType { get; set; }
         public string CustomPackerPath { get; set; }
 
-        // === 新增：搜索引擎设置 ===
-        /// <summary>0=Photon(全球无Key), 1=高德(国内极速), 2=uapis(国内无Key)</summary>
+        // === 搜索引擎设置 ===
         public int SearchProvider { get; set; } = 0;
-        /// <summary>高德 API Key</summary>
         public string AmapApiKey { get; set; } = "";
 
-        // ---- optional image processing ----
+        // ---- 影像处理 ----
         public bool EnableImageProcessing { get; set; }
         public int BrightnessAdjustment { get; set; }
         public int ContrastAdjustment { get; set; }
@@ -81,14 +79,14 @@ namespace AeroSceneryNG.Core
             SkipExistingTiles = true;
             GridLevel = 12;
             CacheDirectory = "";
-            CacheLimitMb = 4096;
+            CacheLimitMb = 1024;
             AutoCleanCache = true;
             SaveOriginalImages = false;
             OriginalImagesDirectory = Path.Combine(docs, "AeroSceneryNG", "originals");
-            UseLzham = false; // 默认改回 Zlib
+            UseLzham = false;
             PackerType = 0;
             CustomPackerPath = "";
-            SearchProvider = 0; // 默认 Photon
+            SearchProvider = 0;
             AmapApiKey = "";
             EnableImageProcessing = false;
             WaterTintEnabled = false;
@@ -205,7 +203,6 @@ namespace AeroSceneryNG.Core
             if (string.IsNullOrWhiteSpace(WaterTintColor)) WaterTintColor = "#1B4F8A";
             if (PackerType < 0 || PackerType > 3) PackerType = 0;
             CustomPackerPath = CustomPackerPath ?? "";
-            
             if (SearchProvider < 0 || SearchProvider > 2) SearchProvider = 0;
             AmapApiKey = AmapApiKey ?? "";
         }

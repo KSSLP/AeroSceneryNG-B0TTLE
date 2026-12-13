@@ -54,13 +54,14 @@ namespace AeroSceneryNG.Core
 
         public TtcCodec Codec { get; set; } = TtcCodec.Zlib;
 
-        // 🚨 打包工具选择：0=C#内置(不推荐), 1=WinRAR, 2=7-Zip, 3=Bandizip
         public int PackerType { get; set; } = 0; 
-        
-        // 🚨 自定义打包工具路径，如果留空则走默认路径
         public string PackerPath { get; set; } 
 
         public ImageTuningOptions Tuning { get; set; } = new ImageTuningOptions();
+
+        // 👇 新增：自动补漏开关
+        public bool AutoFixMissing { get; set; } = true;
+        internal bool IsFixingMissing { get; set; } = false;
 
         public int ResolveZoom(int level)
         {
@@ -146,6 +147,7 @@ namespace AeroSceneryNG.Core
             long downloadBase = cache.DownloadedBytes;
             int downloadTileBase = cache.DownloadedTiles;
             var errors = new ConcurrentQueue<string>();
+            var missingPlans = new ConcurrentQueue<TilePlan>();
             var reportLock = new object();
             DateTime lastReport = DateTime.MinValue;
 
@@ -171,14 +173,18 @@ namespace AeroSceneryNG.Core
                 Interlocked.Increment(ref failed);
             };
 
-            report(0, Loc.F("准备中：共 {0} 个区块 · {1} 个转换线程 · {2} 个下载线程…",
-                plans.Count, workers, Math.Max(1, job.DownloadThreads)), "准备", "", true);
+            report(0, Loc.F("准备中：共 {0} 个区块 · 极速流水线模式已开启", plans.Count), "准备", "", true);
 
             var options = new ParallelOptions
             {
                 MaxDegreeOfParallelism = workers,
                 CancellationToken = ct
             };
+
+            // ==========================================
+            // 第一阶段：下载与图源降级
+            // ==========================================
+            var downloadedMosaics = new ConcurrentQueue<(TilePlan Plan, byte[] Mosaic, bool NeedFs4, bool NeedFsg)>();
 
             await Parallel.ForEachAsync(plans, options, async (plan, token) =>
             {
@@ -191,47 +197,137 @@ namespace AeroSceneryNG.Core
                 {
                     int d = Interlocked.Increment(ref done);
                     report(d, Loc.F("跳过已完成 {0}", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, false);
+                    if (job.IsFixingMissing) missingPlans.Enqueue(plan);
                     return;
                 }
 
                 report(Volatile.Read(ref done), Loc.F("下载 {0}", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, true);
 
-                try
-                {
-                    byte[] mosaic = await MosaicComposer.ComposeAsync(cache, job.Source, plan.Tile, plan.Zoom, token)
-                        .ConfigureAwait(false);
+                byte[] mosaic = null;
+                MapSource currentSource = job.Source;
+                int maxAttempts = 2; // 下载失败后，最多自动切换一次图源
 
-                    // 1. 电脑端 (原生 DXT1)
-                    if (needFs4)
+                for (int attempt = 1; attempt <= maxAttempts; attempt++)
+                {
+                    try
                     {
-                        Directory.CreateDirectory(Path.GetDirectoryName(plan.Fs4Path));
-                        TtcWriter.WriteDxt1(plan.Fs4Path, mosaic, MosaicComposer.TileSize, MosaicComposer.TileSize,
-                            plan.Tile.Level, true, TtcCodec.Zlib);
-                        Interlocked.Add(ref written, new FileInfo(plan.Fs4Path).Length);
+                        mosaic = await MosaicComposer.ComposeAsync(cache, currentSource, plan.Tile, plan.Zoom, token)
+                            .ConfigureAwait(false);
+                        break; // 成功，跳出重试
                     }
-
-                    // 2. 手机端 (强制 24 位 PNG 留给官方 tmc)
-                    if (needFsg || job.SaveOriginalImages)
+                    catch (Exception) when (attempt < maxAttempts && !token.IsCancellationRequested)
                     {
-                        SaveOriginalPng(mosaic, job, plan, token);
-                    }
+                        // 👇 核心：图源自动切换逻辑
+                        string oldId = currentSource.Id;
+                        if (oldId.StartsWith("esri"))
+                            currentSource = MapSources.Get("bing");
+                        else
+                            currentSource = MapSources.Get("esri");
 
-                    int d = Interlocked.Increment(ref done);
-                    report(d, plan.Tile.FileName + " · ZL" + plan.Zoom + (needFs4 ? " · DXT1" : "") + (needFsg ? " · PNG已存" : ""), "下载并转换", plan.Tile.FileName, false);
+                        report(Volatile.Read(ref done), Loc.F("图源 {0} 失败，无缝切换至 {1} 重试...", oldId, currentSource.Id), 
+                            "下载并转换", plan.Tile.FileName, true);
+                        
+                        await Task.Delay(500, token);
+                    }
                 }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
+
+                if (mosaic == null)
                 {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    noteError(Loc.F("失败 {0}：{1}", plan.Tile.FileName, ex.Message));
+                    noteError(Loc.F("失败 {0}：所有图源均下载失败", plan.Tile.FileName));
                     int d = Interlocked.Increment(ref done);
-                    report(d, Loc.F("失败 {0}：{1}", plan.Tile.FileName, ex.Message), "下载并转换", plan.Tile.FileName, false);
+                    report(d, Loc.F("失败 {0}：所有图源均下载失败", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, false);
+                    if (job.AutoFixMissing && !token.IsCancellationRequested) missingPlans.Enqueue(plan);
+                    return;
                 }
+
+                downloadedMosaics.Enqueue((plan, mosaic, needFs4, needFsg));
+                int d2 = Interlocked.Increment(ref done);
+                report(d2, Loc.F("已缓存 {0}", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, false);
             }).ConfigureAwait(false);
 
             ct.ThrowIfCancellationRequested();
+
+            // ==========================================
+            // 第二阶段：统一转换与写盘
+            // ==========================================
+            if (downloadedMosaics.Count > 0)
+            {
+                report(done, Loc.F("下载完毕，开始统一处理 {0} 张图像...", downloadedMosaics.Count), "转换", "", true);
+                
+                int processDone = 0;
+                await Parallel.ForEachAsync(downloadedMosaics, new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = ct }, async (item, token) =>
+                {
+                    // 1. 写电脑端 TTC
+                    if (item.NeedFs4)
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(item.Plan.Fs4Path));
+                        TtcWriter.WriteDxt1(item.Plan.Fs4Path, item.Mosaic, MosaicComposer.TileSize, MosaicComposer.TileSize,
+                            item.Plan.Tile.Level, true, TtcCodec.Zlib);
+                        Interlocked.Add(ref written, new FileInfo(item.Plan.Fs4Path).Length);
+                    }
+
+                    // 2. 写手机端 PNG
+                    if (item.NeedFsg || job.SaveOriginalImages)
+                    {
+                        SaveOriginalPng(item.Mosaic, job, item.Plan, token);
+                    }
+
+                    int d = Interlocked.Increment(ref processDone);
+                    report(done + d, Loc.F("处理完成 {0}", item.Plan.Tile.FileName), "转换", item.Plan.Tile.FileName, false);
+                }).ConfigureAwait(false);
+            }
+
+            // ==========================================
+            // 自动补漏阶段
+            // ==========================================
+            if (job.AutoFixMissing && !job.IsFixingMissing && missingPlans.Count > 0)
+            {
+                report(plans.Count, Loc.F("发现 {0} 个缺失/失败瓦片，开始自动补漏...", missingPlans.Count), "补漏", "", true);
+                
+                var missingCells = missingPlans.Select(p => TileSelection.CellAt(
+                    (p.Tile.North + p.Tile.South) / 2, 
+                    (p.Tile.East + p.Tile.West) / 2, 
+                    p.Tile.Level)).ToList();
+
+                var retryJob = new SceneryJob
+                {
+                    Source = job.Source,
+                    North = job.North,
+                    South = job.South,
+                    East = job.East,
+                    West = job.West,
+                    Levels = job.Levels,
+                    LevelZooms = job.LevelZooms,
+                    SelectedCells = missingCells,
+                    SelectionLevel = job.SelectionLevel,
+                    ImageZoom = job.ImageZoom,
+                    OutputDirectory = job.OutputDirectory,
+                    SaveOriginalImages = job.SaveOriginalImages,
+                    OriginalImagesDirectory = job.OriginalImagesDirectory,
+                    Target = job.Target,
+                    InstallIntoScenery = false,
+                    SceneryDirectory = job.SceneryDirectory,
+                    FsgDirectory = job.FsgDirectory,
+                    PackageTme = false,
+                    GenerateElevation = false,
+                    SceneryName = job.SceneryName,
+                    SkipExisting = false,
+                    DownloadThreads = job.DownloadThreads,
+                    Codec = job.Codec,
+                    Tuning = job.Tuning,
+                    PackerType = job.PackerType,
+                    PackerPath = job.PackerPath,
+                    IsFixingMissing = true,
+                    AutoFixMissing = true
+                };
+
+                if (retryJob.SelectedCells.Count > 0)
+                {
+                    var subSummary = await RunAsync(retryJob, progress, ct);
+                    failed = subSummary.Failed;
+                    Interlocked.Add(ref written, subSummary.Bytes);
+                }
+            }
 
             // 3. 调用官方 tmc (仅针对 FSG)
             if (job.Target.WantsFsg())
@@ -245,20 +341,17 @@ namespace AeroSceneryNG.Core
                 }
 
                 string tmcConfigPath = Path.Combine(output, "auto_convert.tmc");
-                string templatePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "template.tmc"); 
+                string templatePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.tmc"); 
 
                 if (Directory.Exists(pngRoot) && File.Exists(templatePath))
                 {
                     try
                     {
                         string templateContent = File.ReadAllText(templatePath);
-
                         string safePngRoot = pngRoot.Replace("\\", "/") + "/";
                         templateContent = templateContent.Replace("../12-geoconvert-raw/", safePngRoot);
-                        
                         string relOutRoot = "./fsg/dlc_scenery_" + name + "/scenery/images/";
                         templateContent = templateContent.Replace("./images/", relOutRoot);
-                        
                         templateContent = templateContent.Replace("<[uint32][recurse_level][1]>", "<[uint32][recurse_level][0]>");
 
                         File.WriteAllText(tmcConfigPath, templateContent, new System.Text.UTF8Encoding(false));
@@ -289,11 +382,11 @@ start /wait """" ""{tmcConfigPath}""
                 }
                 else
                 {
-                    errors.Enqueue("找不到生成的 PNG 目录，或者同目录下缺少 template.tmc 模板文件！");
+                    errors.Enqueue("找不到生成的 PNG 目录，或者同目录下缺少 config.tmc 模板文件！");
                 }
             }
 
-            // 高程处理 (保持原样)
+            // 高程处理
             int elevationTiles = 0;
             string elevationDirectory = null;
             if (job.GenerateElevation)
@@ -355,7 +448,6 @@ start /wait """" ""{tmcConfigPath}""
                 FsgImagesDirectory = fsgImages
             };
 
-            // 4. FS4 处理
             if (fs4Images != null && Directory.Exists(fs4Images))
             {
                 WriteManifest(Path.Combine(output, "fs4", "scenery", "aeroscenery.json"), job, plans, "fs4");
@@ -367,7 +459,6 @@ start /wait """" ""{tmcConfigPath}""
                 }
             }
 
-            // 5. FSG 打包与安装 (外部压缩软件)
             if (fsgImages != null && Directory.Exists(fsgImages))
             {
                 WriteManifest(Path.Combine(output, "fsg", "aeroscenery.json"), job, plans, "fsg");
@@ -386,8 +477,7 @@ start /wait """" ""{tmcConfigPath}""
 
                     try
                     {
-                        // 👇 调用外部软件打包 👇
-                        if (job.PackerType == 1) // WinRAR
+                        if (job.PackerType == 1)
                         {
                             string rarPath = string.IsNullOrWhiteSpace(job.PackerPath) ? @"C:\Program Files\WinRAR\WinRAR.exe" : job.PackerPath;
                             if (File.Exists(rarPath))
@@ -397,7 +487,7 @@ start /wait """" ""{tmcConfigPath}""
                                 packedSuccessfully = true;
                             }
                         }
-                        else if (job.PackerType == 2) // 7-Zip
+                        else if (job.PackerType == 2)
                         {
                             string sevenZipPath = string.IsNullOrWhiteSpace(job.PackerPath) ? @"C:\Program Files\7-Zip\7z.exe" : job.PackerPath;
                             if (File.Exists(sevenZipPath))
@@ -407,53 +497,41 @@ start /wait """" ""{tmcConfigPath}""
                                 packedSuccessfully = true;
                             }
                         }
-                        else if (job.PackerType == 3) // Bandizip
-			{
-   			 string bandiZipPath = string.IsNullOrWhiteSpace(job.PackerPath)
-        ? @"C:\Program Files\Bandizip\bz.exe"
-        : job.PackerPath;
+                        else if (job.PackerType == 3)
+                        {
+                            string bandiZipPath = string.IsNullOrWhiteSpace(job.PackerPath) ? @"C:\Program Files\Bandizip\bz.exe" : job.PackerPath;
+                            string sourceRoot = Path.Combine(sourceDir, "dlc_scenery_" + name);
 
-    			string sourceRoot = Path.Combine(sourceDir, "dlc_scenery_" + name);
+                            if (File.Exists(bandiZipPath))
+                            {
+                                string args = $"c -r -l:0 -storeroot:yes -fmt:zip \"{zipTarget}\" \"{sourceRoot}\"";
+                                RunProcess(bandiZipPath, args);
+                                packedSuccessfully = File.Exists(zipTarget);
+                            }
 
-    			if (File.Exists(bandiZipPath))
-    			{
-      				  // 修正后的 Bandizip CLI：c + -r(启用递归) + -l:0(store) + -storeroot:yes
-      				  string args = $"c -r -l:0 -storeroot:yes -fmt:zip \"{zipTarget}\" \"{sourceRoot}\"";
-        				RunProcess(bandiZipPath, args);
-        				packedSuccessfully = File.Exists(zipTarget);
-    			}
+                            if (File.Exists(zipTarget)) File.Delete(zipTarget);
 
-    			// 不管 Bandizip 成没成，都用 C# 重打一遍带目录条目的版本（覆盖）
-   			 // 这样 100% 对齐你手动 GUI 的结构
-  			  if (File.Exists(zipTarget)) File.Delete(zipTarget);
+                            using (var zipArchive = ZipFile.Open(zipTarget, ZipArchiveMode.Create))
+                            {
+                                zipArchive.CreateEntry("dlc_scenery_" + name + "/");
+                                foreach (string dir in Directory.EnumerateDirectories(sourceRoot, "*", SearchOption.AllDirectories))
+                                {
+                                    string relDir = dir.Substring(sourceRoot.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                                    zipArchive.CreateEntry("dlc_scenery_" + name + "/" + relDir.Replace('\\', '/') + "/");
+                                }
+                                foreach (string file in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
+                                {
+                                    string relPath = file.Substring(sourceRoot.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                                    string entryName = "dlc_scenery_" + name + "/" + relPath.Replace('\\', '/');
+                                    var entry = zipArchive.CreateEntry(entryName, CompressionLevel.NoCompression);
+                                    using (var es = entry.Open())
+                                    using (var fs = File.OpenRead(file))
+                                        fs.CopyTo(es);
+                                }
+                            }
+                            packedSuccessfully = true;
+                        }
 
-    			using (var zipArchive = ZipFile.Open(zipTarget, ZipArchiveMode.Create))
-  			 {
-      			  // 1. 先写目录条目（带尾斜杠，空内容）
-       			 zipArchive.CreateEntry("dlc_scenery_" + name + "/");
-        		foreach (string dir in Directory.EnumerateDirectories(sourceRoot, "*", SearchOption.AllDirectories))
-      			  {
-         		   string relDir = dir.Substring(sourceRoot.Length)
-            		    .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-           		 zipArchive.CreateEntry("dlc_scenery_" + name + "/" + relDir.Replace('\\', '/') + "/");
-       			 }
-
-      			  // 2. 再写文件条目
-        		foreach (string file in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
-        		{
-        			    string relPath = file.Substring(sourceRoot.Length)
-        	     	   .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        			    string entryName = "dlc_scenery_" + name + "/" + relPath.Replace('\\', '/');
-         				   var entry = zipArchive.CreateEntry(entryName, CompressionLevel.NoCompression);
-        			    using (var es = entry.Open())
-          			  using (var fs = File.OpenRead(file))
-          	   	   fs.CopyTo(es);
-       			 }
-   			 }
-    packedSuccessfully = true;
-}
-
-                        // 保底 C# 原生打包
                         if (!packedSuccessfully)
                         {
                             using (var zipArchive = ZipFile.Open(tme, ZipArchiveMode.Create))
@@ -474,7 +552,6 @@ start /wait """" ""{tmcConfigPath}""
                             packedSuccessfully = true;
                         }
 
-                        // 统一改名
                         if (packedSuccessfully && File.Exists(zipTarget))
                         {
                             File.Move(zipTarget, tme);
@@ -513,7 +590,6 @@ start /wait """" ""{tmcConfigPath}""
             return summary;
         }
 
-        // 辅助方法：运行外部进程
         private static void RunProcess(string exePath, string arguments)
         {
             var psi = new ProcessStartInfo

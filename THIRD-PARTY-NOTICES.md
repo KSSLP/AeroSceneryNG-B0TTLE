@@ -1,52 +1,90 @@
-# Third-Party Notices
+# \# Third-Party Notices
 
-AeroScenery NG is an unofficial community tool. It is not affiliated with,
-endorsed by, or sponsored by AeroFly / Aerofly FS or any imagery provider.
+# 
 
-## SixLabors.ImageSharp 3.1.5
+# AeroScenery NG - B0TTLE 分支是一个非官方的社区工具，与 AeroFly / Aerofly FS 或其任何影像提供商无附属、认可或赞助关系。
 
-The application uses ImageSharp for image decoding, encoding and PNG output.
+# 
 
-- Copyright (c) Six Labors
-- License: Six Labors Split License 1.0
-- https://github.com/SixLabors/ImageSharp/blob/main/LICENSE
+# \## SixLabors.ImageSharp 3.1.5
 
-ImageSharp is a third-party dependency and is **not** relicensed under this
-project's MIT license. If you redistribute binaries, keep the ImageSharp
-license and package metadata intact. Commercial use may require a separate
-license from Six Labors.
+# 
 
-## LZHAM
+# 本应用程序使用 ImageSharp 进行图像解码、编码和 PNG 输出。
 
-The TTC/TTH payload codec is an LZHAM-compatible C# implementation ported from
-the author's AeroflyConv project.
+# 
 
-- Original LZHAM algorithm and C++ reference: Rich Geldreich, public domain
-- C# port: Copyright (c) 2026 Serein949, used here under the MIT license
+# \- Copyright (c) Six Labors
 
-## ETC2 encoder
+# \- License: Six Labors Split License 1.0
 
-The ETC2 encoder follows the ETC1/ETC2 block formats. Its EAC alpha layout and
-table search are based on the approach and tables used by etcpak.
+# \- https://github.com/SixLabors/ImageSharp/blob/main/LICENSE
 
-- etcpak: Copyright (c) 2015 Bartosz Taudul
-- License: BSD 3-Clause
-- https://github.com/wolfpld/etcpak
+# 
 
-## .NET / WPF
+# ImageSharp 是第三方依赖，\*\*不\*\*适用本项目的 MIT 许可。如果您重新分发二进制文件，请保留 ImageSharp 的许可证和包元数据。商业使用可能需要从 Six Labors 获得单独的许可证。
 
-The desktop application targets .NET 10 and Windows Presentation Foundation.
+# 
 
-- Copyright (c) .NET Foundation and Contributors
-- License: MIT
+# \## LZHAM
 
-## Imagery and trademarks
+# 
 
-The source code contains URL templates for third-party imagery services. It does
-not include, cache, or redistribute any imagery, map tiles, API keys, or game
-assets. Users are responsible for complying with each provider's terms of
-service and for any keys they enter.
+# TTC/TTH 载荷编解码器是一个兼容 LZHAM 的 C# 实现。
 
-AeroFly, Aerofly FS 4, and Aerofly FS Global are trademarks of their respective
-owners. This project is an independent tool and does not ship any official game
-content.
+# 
+
+# \- 原始 LZHAM 算法和 C++ 参考：Rich Geldreich，公有领域
+
+# \- 本分支所使用的 C# 移植版，其初始架构基于社区开源项目（包含原作者 Serein949 的贡献）。本项目（KSSLP）在此基础上进行了集成与修改。
+
+# 
+
+# \## ETC2 encoder
+
+# 
+
+# ETC2 编码器遵循 ETC1/ETC2 块格式。其 EAC Alpha 布局和表搜索基于 etcpak 使用的方法和表。
+
+# 
+
+# \- etcpak: Copyright (c) 2015 Bartosz Taudul
+
+# \- License: BSD 3-Clause
+
+# \- https://github.com/wolfpld/etcpak
+
+# 
+
+# \## .NET / WPF
+
+# 
+
+# 桌面应用程序目标框架为 .NET 10 和 Windows Presentation Foundation。
+
+# 
+
+# \- Copyright (c) .NET Foundation and Contributors
+
+# \- License: MIT
+
+# 
+
+# \## Imagery and trademarks
+
+# 
+
+# 源代码中包含第三方影像服务的 URL 模板。它不包含、缓存或重新分发任何影像、地图瓦片、API 密钥或游戏资产。用户有责任遵守每个提供商的服务条款以及他们输入的密钥。
+
+# 
+
+# AeroFly, Aerofly FS 4, 和 Aerofly FS Global 是其各自所有者的商标。本项目是一个独立工具，不附带任何官方游戏内容。
+
+# 
+
+# \## 官方转换器调用声明
+
+# 
+
+# 本项目在工作流中会调用 IPACS 官方提供的 `Aerofly Content Converter` 工具（需用户自行安装）。本项目源码中不包含任何官方工具的可执行文件或反编译代码，仅通过标准配置文件（`config.tmc`）调用其公开接口，符合官方 SDK 的使用规范。
+
