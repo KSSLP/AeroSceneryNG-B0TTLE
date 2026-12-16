@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -43,6 +44,8 @@ namespace AeroSceneryNG.Core
         private readonly string rootDirectory;
         private readonly SemaphoreSlim downloadSlots;
         private readonly object sync = new object();
+        private readonly ConcurrentDictionary<string, Task<byte[]>> inFlight =
+            new ConcurrentDictionary<string, Task<byte[]>>(StringComparer.Ordinal);
         private readonly Dictionary<string, LinkedListNode<MemoryEntry>> memory =
             new Dictionary<string, LinkedListNode<MemoryEntry>>(StringComparer.Ordinal);
         private readonly LinkedList<MemoryEntry> memoryLru = new LinkedList<MemoryEntry>();
@@ -63,7 +66,7 @@ namespace AeroSceneryNG.Core
         public ImageryCache(string rootDirectory, int downloadThreads)
         {
             this.rootDirectory = EnsureWritable(rootDirectory ?? DefaultCacheDirectory);
-            downloadSlots = new SemaphoreSlim(Math.Clamp(downloadThreads, 1, 128), 128);
+            downloadSlots = new SemaphoreSlim(Math.Clamp(downloadThreads, 1, 256), 256);
         }
 
         /// <summary>
@@ -130,7 +133,8 @@ namespace AeroSceneryNG.Core
 
             HttpClient client = new HttpClient(handler);
             client.Timeout = TimeSpan.FromSeconds(30);
-            client.DefaultRequestVersion = HttpVersion.Version20;
+            bool forceHttp1 = Environment.GetEnvironmentVariable("ASNG_HTTP1") == "1";
+            client.DefaultRequestVersion = forceHttp1 ? HttpVersion.Version11 : HttpVersion.Version20;
             client.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
             client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
             client.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
@@ -153,80 +157,102 @@ namespace AeroSceneryNG.Core
         }
 
         /// <summary>Downloads one tile with resume support and returns the encoded bytes.</summary>
-        public async Task<byte[]> GetTileBytesAsync(MapSource source, int zoom, int x, int y, CancellationToken ct)
+        public Task<byte[]> GetTileBytesAsync(MapSource source, int zoom, int x, int y, CancellationToken ct)
         {
+            if (source == null) throw new ArgumentNullException("source");
+
             string path = TilePathForInstance(source, zoom, x, y);
-            if (File.Exists(path))
-            {
-                try
-                {
-                    byte[] onDisk = File.ReadAllBytes(path);
-                    if (onDisk.Length >= 200) return onDisk;
-                }
-                catch (IOException) { }
-            }
+            byte[] cached = TryReadCached(path);
+            if (cached != null) return Task.FromResult(cached);
 
-            await downloadSlots.WaitAsync(ct).ConfigureAwait(false);
-            try
-            {
-                // Another worker may have completed the same tile while we were queued.
-                if (File.Exists(path))
-                {
-                    try
-                    {
-                        byte[] onDisk = File.ReadAllBytes(path);
-                        if (onDisk.Length >= 200) return onDisk;
-                    }
-                    catch (IOException) { }
-                }
-
-                return await DownloadWithRetryAsync(source, zoom, x, y, path, ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                downloadSlots.Release();
-            }
+            // Coalesce identical requests (prefetch + compose, or two AFS tiles sharing a source tile).
+            return inFlight.GetOrAdd(path, _ => DownloadAndStoreAsync(source, zoom, x, y, path, ct));
         }
 
-        private async Task<byte[]> DownloadWithRetryAsync(MapSource source, int zoom, int x, int y,
+        private async Task<byte[]> DownloadAndStoreAsync(MapSource source, int zoom, int x, int y,
             string path, CancellationToken ct)
         {
             string url = source.BuildUrl(x, y, zoom);
             Exception last = null;
-
-            for (int attempt = 0; attempt < 3; attempt++)
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    byte[] bytes = await DownloadOnceAsync(source, url, path, ct).ConfigureAwait(false);
-                    if (bytes == null || bytes.Length < 200)
-                        throw new IOException("Tile response was too small (" + (bytes == null ? 0 : bytes.Length) + " bytes).");
+                byte[] cached = TryReadCached(path);
+                if (cached != null) return cached;
 
-                    Directory.CreateDirectory(Path.GetDirectoryName(path));
-                    string temp = path + ".tmp";
-                    File.WriteAllBytes(temp, bytes);
-                    if (File.Exists(path)) File.Delete(path);
-                    File.Move(temp, path);
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await downloadSlots.WaitAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        cached = TryReadCached(path);
+                        if (cached != null) return cached;
 
-                    Interlocked.Add(ref downloadedBytes, bytes.Length);
-                    Interlocked.Increment(ref downloadedTiles);
-                    return bytes;
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    last = ex;
-                    Interlocked.Increment(ref failedTiles);
+                        byte[] bytes = await DownloadOnceAsync(source, url, path, ct).ConfigureAwait(false);
+                        if (bytes == null || bytes.Length < 200)
+                            throw new IOException("Tile response was too small (" + (bytes == null ? 0 : bytes.Length) + " bytes).");
+                        if (!LooksLikeImage(bytes))
+                            throw new IOException("Tile response was not an image (" + bytes.Length + " bytes).");
+
+                        Directory.CreateDirectory(Path.GetDirectoryName(path));
+                        string temp = path + ".tmp";
+                        File.WriteAllBytes(temp, bytes);
+                        if (File.Exists(path)) File.Delete(path);
+                        File.Move(temp, path);
+
+                        Interlocked.Add(ref downloadedBytes, bytes.Length);
+                        Interlocked.Increment(ref downloadedTiles);
+                        return bytes;
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        last = ex;
+                        Interlocked.Increment(ref failedTiles);
+                    }
+                    finally
+                    {
+                        downloadSlots.Release();
+                    }
+
                     if (attempt < 2)
-                        await Task.Delay(300 * (attempt + 1), ct).ConfigureAwait(false);
+                        await Task.Delay(200 * (attempt + 1), ct).ConfigureAwait(false);
                 }
-            }
 
-            throw new IOException("下载瓦片失败 " + zoom + "/" + x + "/" + y + " " + (last != null ? last.Message : "未知错误"), last);
+                throw new IOException("下载瓦片失败 " + zoom + "/" + x + "/" + y + " "
+                    + (last != null ? last.Message : "未知错误"), last);
+            }
+            finally
+            {
+                inFlight.TryRemove(path, out _);
+            }
+        }
+
+        private static bool LooksLikeImage(byte[] b)
+        {
+            if (b.Length < 12) return false;
+            if (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) return true;                 // JPEG
+            if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) return true; // PNG
+            if (b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 &&
+                b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50) return true; // WebP
+            return false;
+        }
+
+        private static byte[] TryReadCached(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                byte[] bytes = File.ReadAllBytes(path);
+                return bytes.Length >= 200 ? bytes : null;
+            }
+            catch (IOException)
+            {
+                return null;
+            }
         }
 
         private async Task<byte[]> DownloadOnceAsync(MapSource source, string url, string path, CancellationToken ct)
@@ -254,7 +280,7 @@ namespace AeroSceneryNG.Core
                 try
                 {
                     response = await Http.SendAsync(
-                        request, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+                        request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
@@ -274,43 +300,41 @@ namespace AeroSceneryNG.Core
                     if (!response.IsSuccessStatusCode)
                         throw new HttpRequestException("HTTP " + (int)response.StatusCode + " " + response.ReasonPhrase);
 
-                    byte[] payload = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-
-                    if (have > 0 && response.StatusCode == HttpStatusCode.PartialContent)
+                    bool append = have > 0 && response.StatusCode == HttpStatusCode.PartialContent;
+                    if (!append && File.Exists(part))
                     {
-                        byte[] combined = new byte[have + payload.Length];
-                        using (FileStream fs = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read))
-                        {
-                            int read = 0;
-                            while (read < have)
-                            {
-                                int n = fs.Read(combined, read, (int)Math.Min(int.MaxValue, have - read));
-                                if (n <= 0) break;
-                                read += n;
-                            }
-                        }
-                        Buffer.BlockCopy(payload, 0, combined, (int)have, payload.Length);
                         File.Delete(part);
-                        return combined;
+                        have = 0;
                     }
 
-                    // Server ignored Range (200) — start over.
-                    if (File.Exists(part)) File.Delete(part);
-                    return payload;
+                    // Buffer in memory for speed, but persist the prefix if the transfer is
+                    // interrupted so the next attempt can resume with a Range request.
+                    byte[] prefix = append && File.Exists(part) ? File.ReadAllBytes(part) : Array.Empty<byte>();
+                    using (MemoryStream ms = new MemoryStream(prefix.Length + 64 * 1024))
+                    {
+                        if (prefix.Length > 0) ms.Write(prefix, 0, prefix.Length);
+                        try
+                        {
+                            using (Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+                            {
+                                byte[] buffer = new byte[64 * 1024];
+                                int n;
+                                while ((n = await body.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                                    ms.Write(buffer, 0, n);
+                            }
+                        }
+                        catch
+                        {
+                            try { File.WriteAllBytes(part, ms.ToArray()); } catch { }
+                            throw;
+                        }
+
+                        byte[] bytes = ms.ToArray();
+                        if (File.Exists(part)) File.Delete(part);
+                        return bytes;
+                    }
                 }
             }
-        }
-
-        /// <summary>Writes a partial response body for the next resume. Only used when the caller
-        /// aborts mid-download; normal downloads are written atomically above.</summary>
-        internal void SavePartial(string path, byte[] prefix)
-        {
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllBytes(path + ".part", prefix);
-            }
-            catch { }
         }
 
         public static RgbaTile Decode(byte[] bytes, string extension)

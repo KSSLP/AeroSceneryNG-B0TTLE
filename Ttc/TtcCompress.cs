@@ -74,7 +74,13 @@ namespace AeroSceneryNG.Ttc
                 {
                     zlib.Write(payload, 0, payload.Length);
                 }
-                return output.ToArray();
+
+                byte[] packed = output.ToArray();
+                // Aerofly's reference converter writes CMF/FLG 78 01. .NET emits 78 DA
+                // for SmallestSize; FLEVEL is advisory, but FSG's loader checks the
+                // documented header, so normalize it without recompressing.
+                if (packed.Length >= 2 && packed[0] == 0x78) packed[1] = 0x01;
+                return packed;
             }
         }
 

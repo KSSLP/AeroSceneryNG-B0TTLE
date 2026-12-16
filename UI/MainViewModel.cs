@@ -1004,6 +1004,35 @@ namespace AeroSceneryNG.UI
                 job.OutputDirectory);
         }
 
+        // 👇 新增：自动重启救命逻辑
+        public void AutoRestartOnDeadlock()
+        {
+            if (currentJob != null) 
+            {
+                currentJob.AutoRestartAttempt = 1; // 标记已经自动重启过
+            }
+
+            // 1. 内部取消当前任务
+            if (cancellation != null && !cancellation.IsCancellationRequested)
+            {
+                cancellation.Cancel();
+            }
+
+            // 2. 给系统 1 秒钟时间清理旧线程和通道
+            Task.Delay(1000).ContinueWith(t =>
+            {
+                System.Windows.Application.Current?.Dispatcher.Invoke(async () =>
+                {
+                    // 3. 重新调用 StartAsync 进行断点续做
+                    // 因为底下已经做了 SkipExisting，所以它会光速跳过已经下好的图，直奔最后那张图
+                    if (!IsRunning)
+                    {
+                        await StartAsync();
+                    }
+                });
+            });
+        }
+
         private async Task ExecuteSearchCityAsync()
         {
             if (string.IsNullOrWhiteSpace(SearchCityName) || isSearching) return;
@@ -1496,10 +1525,11 @@ namespace AeroSceneryNG.UI
                 SceneryName = AppSettings.SanitiseName(sceneryName),
                 SkipExisting = skipExisting,
                 DownloadThreads = downloadThreads,
-                Codec = useLzham ? TtcCodec.Lzham : TtcCodec.Zlib,
+                Codec = TtcCodec.Lzham,
                 Tuning = ImageTuningOptions.FromSettings(settings),
                 PackerType = settings.PackerType,
-                PackerPath = settings.CustomPackerPath
+                PackerPath = settings.CustomPackerPath,
+                AutoRestartAttempt = currentJob?.AutoRestartAttempt ?? 0 // 👈 继承之前的重试次数
             };
 
             currentJob = job;
