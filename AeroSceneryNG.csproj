@@ -6,8 +6,8 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>AeroSceneryNG</RootNamespace>
-    <AssemblyName>AeroSceneryNG</AssemblyName>
+    <RootNamespace>AeroSceneryNG-B0TTLE</RootNamespace>
+    <AssemblyName>AeroSceneryNG-B0TTLE</AssemblyName>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
@@ -17,10 +17,10 @@
     <Version>2.37.0</Version>
     <FileVersion>2.37.0.0</FileVersion>
     <AssemblyVersion>2.37.0.0</AssemblyVersion>
-    <Company>AeroScenery NG</Company>
-    <Product>AeroScenery NG</Product>
+    <Company>AeroScenery NG-B0TTLE</Company>
+    <Product>AeroScenery NG-B0TTLE</Product>
     <Description>AeroFly FS4 / FS Global scenery generator</Description>
-    <Copyright>Copyright © 2026 AeroScenery NG</Copyright>
+    <Copyright>Copyright © 2026 AeroScenery NG-B0TTLE</Copyright>
   </PropertyGroup>
 
   <ItemGroup>
