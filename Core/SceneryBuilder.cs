@@ -267,7 +267,7 @@ namespace AeroSceneryNG.Core
                         {
                             Directory.CreateDirectory(Path.GetDirectoryName(item.Plan.FsgPath));
                             TtcWriter.WriteEtc2(item.Plan.FsgPath, item.Mosaic, MosaicComposer.TileSize, MosaicComposer.TileSize,
-                                item.Plan.Tile.Level, true, job.Codec);
+                                item.Plan.Tile.Level, true,TtcCodec.Lzham);
                             Interlocked.Add(ref written, new FileInfo(item.Plan.FsgPath).Length);
                         }
 

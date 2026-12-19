@@ -6,8 +6,8 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>AeroSceneryNG-B0TTLE</RootNamespace>
-    <AssemblyName>AeroSceneryNG-B0TTLE</AssemblyName>
+    <RootNamespace>AeroSceneryNGB0TTLE</RootNamespace>
+    <AssemblyName>AeroSceneryNGB0TTLE</AssemblyName>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
