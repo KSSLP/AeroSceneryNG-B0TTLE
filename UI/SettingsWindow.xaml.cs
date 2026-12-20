@@ -30,6 +30,7 @@ namespace AeroSceneryNG.UI
             SceneryBox.Text = viewModel.Settings.SceneryDirectory;
             FsgBox.Text = viewModel.Settings.FsgDirectory;
             CacheDirBox.Text = viewModel.Settings.CacheDirectory;
+            BuildingsFileBox.Text = viewModel.Settings.BuildingsFile ?? "";
 
             SaveOriginalCheck.IsChecked = viewModel.Settings.SaveOriginalImages;
             OriginalBox.Text = viewModel.Settings.OriginalImagesDirectory;
@@ -153,6 +154,16 @@ namespace AeroSceneryNG.UI
             if (dialog.ShowDialog() == true) CacheDirBox.Text = dialog.FolderName;
         }
 
+        private void BrowseBuildings_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = Loc.T("选择建筑轮廓文件"),
+                Filter = "Overpass JSON / OSM PBF (*.json;*.osm.pbf)|*.json;*.osm.pbf|All files (*.*)|*.*"
+            };
+            if (dialog.ShowDialog() == true) BuildingsFileBox.Text = dialog.FileName;
+        }
+
         private void ClearCache_Click(object sender, RoutedEventArgs e)
         {
             viewModel.ClearCache();
@@ -185,6 +196,7 @@ namespace AeroSceneryNG.UI
             s.SceneryDirectory = SceneryBox.Text.Trim();
             s.FsgDirectory = FsgBox.Text.Trim();
             s.CacheDirectory = CacheDirBox.Text.Trim();
+            s.BuildingsFile = BuildingsFileBox.Text.Trim();
             s.CacheLimitMb = (int)CacheLimitSlider.Value;
             s.AutoCleanCache = AutoCleanCheck.IsChecked == true;
             s.SaveOriginalImages = SaveOriginalCheck.IsChecked == true;

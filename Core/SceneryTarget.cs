@@ -50,5 +50,25 @@ namespace AeroSceneryNG.Core
             // Zoom 18 textures are not useful on FSG; a combined run shares one download zoom.
             return target == SceneryTarget.Fs4 ? 19 : 17;
         }
+
+        /// <summary>
+        /// Highest AFS level the builder should write for this target. FSG and combined runs stop
+        /// at 14 because the mobile renderer does not load Level 15 textures.
+        /// </summary>
+        public static int MaxWrittenLevel(this SceneryTarget target)
+        {
+            return target == SceneryTarget.Fs4 ? 15 : 14;
+        }
+
+        /// <summary>
+        /// Highest image zoom the builder will use for this target. Zoom 18-19 are clamped to 17
+        /// for FSG and combined runs so no half of the output gets imagery the phone ignores.
+        /// This is the same cap as <see cref="MaxImageZoom"/>, kept as a separate name so the UI
+        /// can keep showing the FS4 ceiling while the builder applies the target's cap.
+        /// </summary>
+        public static int MaxWrittenZoom(this SceneryTarget target)
+        {
+            return target == SceneryTarget.Fs4 ? 19 : 17;
+        }
     }
 }

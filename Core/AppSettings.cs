@@ -19,6 +19,9 @@ namespace AeroSceneryNG.Core
         public bool InstallIntoScenery { get; set; }
         public bool PackageTme { get; set; }
         public bool GenerateElevation { get; set; }
+        public int ElevationLevel { get; set; } = 10;
+        public bool GenerateBuildings { get; set; }
+        public string BuildingsFile { get; set; } = "";
         public string SceneryName { get; set; }
         public string Theme { get; set; }
         public string Language { get; set; }
@@ -71,6 +74,9 @@ namespace AeroSceneryNG.Core
             InstallIntoScenery = true;
             PackageTme = true;
             GenerateElevation = false;
+            ElevationLevel = 10;
+            GenerateBuildings = false;
+            BuildingsFile = "";
             SceneryName = "MyScenery";
             Theme = "Dark";
             Language = "zh";
@@ -177,6 +183,8 @@ namespace AeroSceneryNG.Core
             if (string.IsNullOrEmpty(OutputDirectory)) OutputDirectory = Path.Combine(docs, "AeroSceneryNG", "output");
             if (string.IsNullOrEmpty(SceneryDirectory)) SceneryDirectory = Path.Combine(docs, "Aerofly FS 4", "scenery", "images");
             FsgDirectory = FsgDirectory ?? "";
+            ElevationLevel = Math.Clamp(ElevationLevel, 10, 13);
+            BuildingsFile = BuildingsFile ?? "";
             SceneryName = SanitiseName(string.IsNullOrWhiteSpace(SceneryName) ? "MyScenery" : SceneryName);
             if (LastZoom < 2 || LastZoom > 19) LastZoom = 11;
             if (double.IsNaN(LastLat) || Math.Abs(LastLat) > 85) LastLat = 39.9042;

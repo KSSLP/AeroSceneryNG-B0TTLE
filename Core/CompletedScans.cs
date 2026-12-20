@@ -38,9 +38,43 @@ namespace AeroSceneryNG.Core
                 {
                     try
                     {
-                        foreach (string scenery in Directory.EnumerateDirectories(fsgRoot, "fsg_scenery_*"))
+                        // FSG TMEs built by any version output TTCs under one of these three patterns:
+                        //   1. dlc_scenery_<name>/scenery/images/       (current flat with map_09_ subfolders)
+                        //   2. dlc_scenery_*/map_09_*/map_XX_*.ttc       (same folder, nested map_09_*)
+                        //   2b. fsg_scenery_*_images/map_09_*/map_XX_*.ttc  (old prefixed root)
+                        // Enumerate each pattern and add the scenery/images folder if it exists.
+                        // Pattern 1: current flat with map_09_ subfolders.
+                        foreach (string scenery in Directory.EnumerateDirectories(fsgRoot, "dlc_scenery_*"))
                         {
-                            directories.Add(Path.Combine(scenery, "scenery", "images"));
+                            string flat = Path.Combine(scenery, "scenery", "images");
+                            if (Directory.Exists(flat))
+                            {
+                                // Also check for map_09_* subfolders within this images folder
+                                foreach (string m09 in Directory.GetDirectories(flat, "map_09_*", SearchOption.TopDirectoryOnly))
+                                {
+                                    string li = Path.Combine(m09, "images");
+                                    if (Directory.Exists(li)) directories.Add(li);
+                                }
+                                directories.Add(flat);
+                            }
+                        }
+                        // Pattern 2: nested map_09_* under dlc_scenery_*.
+                        foreach (string scenery in Directory.EnumerateDirectories(fsgRoot, "dlc_scenery_*"))
+                        {
+                            foreach (string legacyDir in Directory.EnumerateDirectories(scenery, "map_09_*", SearchOption.AllDirectories))
+                            {
+                                string limages = Path.Combine(legacyDir, "scenery", "images");
+                                if (Directory.Exists(limages)) directories.Add(limages);
+                            }
+                        }
+                        // Pattern 2b: old prefixed root with nested map_09_*
+                        foreach (string sdi in Directory.EnumerateDirectories(fsgRoot, "fsg_scenery_*_images"))
+                        {
+                            foreach (string ld2 in Directory.GetDirectories(sdi, "map_09_*", SearchOption.AllDirectories))
+                            {
+                                string limages2 = Path.Combine(ld2, "scenery", "images");
+                                if (Directory.Exists(limages2)) directories.Add(limages2);
+                            }
                         }
                     }
                     catch (IOException) { }

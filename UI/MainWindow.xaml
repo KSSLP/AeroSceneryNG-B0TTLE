@@ -46,7 +46,7 @@
                     <TextBlock Text="NG" Margin="5,0,0,0" VerticalAlignment="Center" FontSize="14" FontWeight="Bold"
                                Foreground="{DynamicResource AccentBrush}"/>
                     <Border Background="{DynamicResource SubtleBrush}" CornerRadius="6" Padding="7,2" Margin="11,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="B0TTLE2.37" FontSize="10" Foreground="{DynamicResource MutedBrush}"/>
+                        <TextBlock Text="B0TTLE2.40" FontSize="10" Foreground="{DynamicResource MutedBrush}"/>
                     </Border>
                     <TextBlock Text="{ui:Tr Key='Aerofly FS 4 / FS Global 地景生成器'}" Margin="14,0,0,0" VerticalAlignment="Center"
                                FontSize="11.5" Foreground="{DynamicResource MutedBrush}"/>
@@ -218,8 +218,29 @@
                             </Border>
                             <TextBlock Text="{Binding TargetHint}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="2,0,0,4"/>
                             <CheckBox Style="{StaticResource FlatCheck}" Content="{ui:Tr Key='同时生成地形高程（DEM，电脑版）'}" IsChecked="{Binding GenerateElevation}" Margin="2,4,0,0"/>
-                            <TextBlock Text="{ui:Tr Key='Level 10 · 输出到 scenery/elevation 目录，需勾选安装才会复制进游戏'}" Style="{StaticResource Muted}"
-                                       FontSize="10" TextWrapping="Wrap" Margin="26,3,0,14"/>
+                            <TextBlock Text="{ui:Tr Key='Level 10 默认；L11–L13 为实验高精度。输出到 scenery/elevation，需勾选安装才会复制进游戏'}" Style="{StaticResource Muted}"
+                                       FontSize="10" TextWrapping="Wrap" Margin="26,3,0,5"/>
+                            <Grid Margin="24,0,0,8">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{ui:Tr Key='地形精度'}" Style="{StaticResource Muted}" VerticalAlignment="Center" FontSize="10.5"/>
+                                    <TextBlock Text="{Binding ElevationLevelText}" Style="{StaticResource Body}" VerticalAlignment="Center" FontSize="10.5" Margin="8,0,0,0"/>
+                                    <Button Content="−" Style="{StaticResource MiniButton}" Command="{Binding ElevationLevelMinusCommand}" Margin="8,0,0,0"/>
+                                    <Button Content="+" Style="{StaticResource MiniButton}" Command="{Binding ElevationLevelPlusCommand}" Margin="3,0,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,0">
+                                    <CheckBox Content="{ui:Tr Key='建筑体块（OSM，实验）'}" Style="{StaticResource FlatCheck}"
+                                              IsChecked="{Binding GenerateBuildings}" FontSize="10.5"/>
+                                    <Button Content="{ui:Tr Key='下载 OSM 数据'}" Style="{StaticResource MiniButton}"
+                                            Command="{Binding DownloadBuildingsCommand}" Margin="8,0,0,0" MinWidth="92"/>
+                                </StackPanel>
+                                <TextBlock Grid.Row="2" Text="{Binding BuildingsFile}" Style="{StaticResource Muted}" FontSize="9.5"
+                                           TextTrimming="CharacterEllipsis" Margin="0,2,0,0" ToolTip="{Binding BuildingsFile}"/>
+                            </Grid>
 
                             <!-- 3 · levels -->
                             <Grid Margin="0,0,0,8">
@@ -294,16 +315,9 @@
                                             Value="{Binding DownloadThreads}"/>
 
                                     <CheckBox Style="{StaticResource FlatCheck}" Content="{ui:Tr Key='跳过已存在的瓦片（断点续作）'}" IsChecked="{Binding SkipExisting}" Margin="0,10,0,0"/>
-                                    <Grid Margin="0,10,0,0">
-    					<TextBlock Text="TME 打包工具" Style="{StaticResource Muted}" VerticalAlignment="Center"/>
-   					 <ComboBox HorizontalAlignment="Right" Width="140" SelectedIndex="{Binding PackerType}">
-     					   <ComboBoxItem Content="内置(不压缩)"/>
-      						  <ComboBoxItem Content="WinRAR"/>
-       						 <ComboBoxItem Content="7-Zip"/>
-       						 <ComboBoxItem Content="Bandizip"/>
-  					  </ComboBox>
-					</Grid>
                                     <CheckBox Style="{StaticResource FlatCheck}" Content="{ui:Tr Key='自动打包为 TME（手机版）'}" IsChecked="{Binding PackageTme}" Margin="0,8,0,0"/>
+                                    <TextBlock Text="{ui:Tr Key='内置 Store 打包，挂靠 TME 文件名做根目录，无需第三方压缩软件'}" Style="{StaticResource Muted}"
+                                               FontSize="10" TextWrapping="Wrap" Margin="26,2,0,0"/>
                                 </StackPanel>
                             </Border>
 

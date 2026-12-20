@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using AeroSceneryNG.Core;
 using AeroSceneryNG.Ttc;
+using AeroSceneryNG.Tth;
 
 namespace AeroSceneryNG.UI
 {
@@ -136,6 +137,9 @@ namespace AeroSceneryNG.UI
         private bool installIntoScenery;
         private bool packageTme;
         private bool generateElevation;
+        private int elevationLevel;
+        private bool generateBuildings;
+        private string buildingsFile;
         private string sceneryName;
         private bool isRunning;
         private double progress;
@@ -225,6 +229,9 @@ namespace AeroSceneryNG.UI
             installIntoScenery = settings.InstallIntoScenery;
             packageTme = settings.PackageTme;
             generateElevation = settings.GenerateElevation;
+            elevationLevel = settings.ElevationLevel;
+            generateBuildings = settings.GenerateBuildings;
+            buildingsFile = settings.BuildingsFile;
             sceneryName = settings.SceneryName;
             useAutoZoom = settings.ImageZoom <= 0;
             imageZoom = settings.ImageZoom > 0 ? settings.ImageZoom : 14;
@@ -251,13 +258,20 @@ namespace AeroSceneryNG.UI
             ClearCacheCommand = new RelayCommand(ClearCache, () => !IsRunning);
             UseAllLevelsCommand = new RelayCommand(() => SetAllLevels(true), () => !IsRunning);
             UseNoLevelsCommand = new RelayCommand(() => SetAllLevels(false), () => !IsRunning);
-            ShowConfigCommand = new RelayCommand(() => IsTaskView = false, () => true);
+            // 返回配置只在任务结束后才允许；运行中必须留在任务页（可点取消）。
+            // 以前这里无条件切 isTaskView=false，任务仍在后台跑时界面会显示配置页，
+            // 而下一次进度回调用一次 UpdateTaskStats 把 TaskView 又显示出来，
+            // 于是“刚回配置页就被 SceneryBuilder 任务页盖住”。
+            ShowConfigCommand = new RelayCommand(() => IsTaskView = false, () => !IsRunning);
             OpenTaskOutputCommand = new RelayCommand(() => OpenFolder(taskOutputPath),
                 () => !string.IsNullOrEmpty(taskOutputPath) && Directory.Exists(taskOutputPath));
             GridLevelMinusCommand = new RelayCommand(() => NudgeGridLevel(-1), () => !IsRunning);
             GridLevelPlusCommand = new RelayCommand(() => NudgeGridLevel(1), () => !IsRunning);
+            ElevationLevelMinusCommand = new RelayCommand(() => NudgeElevationLevel(-1), () => !IsRunning);
+            ElevationLevelPlusCommand = new RelayCommand(() => NudgeElevationLevel(1), () => !IsRunning);
             BrowseOriginalsCommand = new RelayCommand(BrowseOriginals, () => !IsRunning);
             SearchCityCommand = new RelayCommand(async () => await ExecuteSearchCityAsync(), () => !IsRunning && !IsSearching && !string.IsNullOrWhiteSpace(SearchCityName));
+            DownloadBuildingsCommand = new RelayCommand(async () => await DownloadBuildingsAsync(), () => !IsRunning);
 
             ClampZoomsForTarget();
             UpdateInheritedZooms();
@@ -388,6 +402,50 @@ namespace AeroSceneryNG.UI
         {
             get { return generateElevation; }
             set { generateElevation = value; settings.GenerateElevation = value; settings.Save(); OnPropertyChanged("GenerateElevation"); }
+        }
+
+        public int ElevationLevel
+        {
+            get { return elevationLevel; }
+            set
+            {
+                int clamped = Math.Clamp(value, 10, 13);
+                if (elevationLevel == clamped) return;
+                elevationLevel = clamped;
+                settings.ElevationLevel = clamped;
+                settings.Save();
+                OnPropertyChanged("ElevationLevel");
+                OnPropertyChanged("ElevationLevelText");
+            }
+        }
+
+        public string ElevationLevelText
+        {
+            get { return Loc.F("地形 L{0}", elevationLevel); }
+        }
+
+        public bool GenerateBuildings
+        {
+            get { return generateBuildings; }
+            set
+            {
+                generateBuildings = value;
+                settings.GenerateBuildings = value;
+                settings.Save();
+                OnPropertyChanged("GenerateBuildings");
+            }
+        }
+
+        public string BuildingsFile
+        {
+            get { return buildingsFile; }
+            set
+            {
+                buildingsFile = value ?? "";
+                settings.BuildingsFile = buildingsFile;
+                settings.Save();
+                OnPropertyChanged("BuildingsFile");
+            }
         }
 
         public string SceneryName
@@ -766,11 +824,10 @@ namespace AeroSceneryNG.UI
 
         private void UpdateInheritedZooms()
         {
-            int max = target.MaxImageZoom();
             foreach (LevelOption layer in Layers)
             {
                 int zoom = useAutoZoom ? MosaicComposer.AutoZoom(layer.Level) : imageZoom;
-                layer.InheritedZoom = Math.Clamp(zoom, 2, max);
+                layer.InheritedZoom = Math.Clamp(zoom, 2, MaxZoomFor(layer.Level));
             }
         }
 
@@ -783,11 +840,13 @@ namespace AeroSceneryNG.UI
                 isRunning = value;
                 OnPropertyChanged("IsRunning");
                 StartCommand.RaiseCanExecuteChanged();
+                DownloadBuildingsCommand.RaiseCanExecuteChanged();
                 CancelCommand.RaiseCanExecuteChanged();
                 ClearSelectionCommand.RaiseCanExecuteChanged();
                 BrowseOutputCommand.RaiseCanExecuteChanged();
                 ClearCacheCommand.RaiseCanExecuteChanged();
                 SearchCityCommand.RaiseCanExecuteChanged();
+                ShowConfigCommand.RaiseCanExecuteChanged();
             }
         }
 
@@ -906,8 +965,11 @@ namespace AeroSceneryNG.UI
         public RelayCommand OpenTaskOutputCommand { get; private set; }
         public RelayCommand GridLevelMinusCommand { get; private set; }
         public RelayCommand GridLevelPlusCommand { get; private set; }
+        public RelayCommand ElevationLevelMinusCommand { get; private set; }
+        public RelayCommand ElevationLevelPlusCommand { get; private set; }
         public RelayCommand BrowseOriginalsCommand { get; private set; }
         public RelayCommand SearchCityCommand { get; private set; }
+        public RelayCommand DownloadBuildingsCommand { get; private set; }
 
         public event EventHandler SourceChanged = delegate { };
         public event EventHandler ThemeChanged = delegate { };
@@ -995,13 +1057,19 @@ namespace AeroSceneryNG.UI
 
         private string BuildTaskInfo(SceneryJob job)
         {
-            return Loc.F(
+            string text = Loc.F(
                 "区域  {0:F4}°N / {1:F4}°S / {2:F4}°W / {3:F4}°E\n图源  {4}\n级别  {5}\n目标  {6}\n输出  {7}",
                 job.North, job.South, job.West, job.East,
                 job.Source != null ? job.Source.DisplayName : "—",
                 string.Join(" / ", job.Levels.Select(l => "L" + l)),
                 job.Target.DisplayName(),
                 job.OutputDirectory);
+            if (job.GenerateElevation)
+            {
+                text += "\n" + Loc.F("高程  L{0}{1}", job.ElevationLevel,
+                    job.GenerateBuildings ? Loc.T(" + 建筑体块") : "");
+            }
+            return text;
         }
 
         // 👇 新增：自动重启救命逻辑
@@ -1378,15 +1446,25 @@ namespace AeroSceneryNG.UI
             var option = Layers.FirstOrDefault(l => l.Level == level);
             if (option == null) return;
             int baseline = option.ImageZoom > 0 ? option.ImageZoom : MosaicComposer.AutoZoom(level);
-            SetLevelZoom(level, Math.Max(8, Math.Min(19, baseline + delta)));
+            SetLevelZoom(level, Math.Max(8, Math.Min(MaxZoomFor(level), baseline + delta)));
         }
 
         private void SetLevelZoom(int level, int zoom)
         {
             var option = Layers.FirstOrDefault(l => l.Level == level);
             if (option == null) return;
-            option.ImageZoom = zoom;
+            option.ImageZoom = Math.Clamp(zoom, 0, MaxZoomFor(level));
             PersistLevels();
+        }
+
+        /// <summary>
+        /// Highest image zoom this level may request: the target's ceiling and the level's own
+        /// source-tile budget, whichever is lower. Anything higher would be clamped again by
+        /// <see cref="SceneryJob.ResolveZoom"/>, so showing it would only mislead.
+        /// </summary>
+        private int MaxZoomFor(int level)
+        {
+            return Math.Min(target.MaxImageZoom(), MosaicComposer.MaxZoomForLevel(level));
         }
 
         private void PersistLevels()
@@ -1409,9 +1487,10 @@ namespace AeroSceneryNG.UI
                 {
                     layer.IsSelected = false;
                 }
-                if (layer.ImageZoom > maxZoom)
+                int levelCap = Math.Min(maxZoom, MosaicComposer.MaxZoomForLevel(layer.Level));
+                if (layer.ImageZoom > levelCap)
                 {
-                    layer.ImageZoom = maxZoom;
+                    layer.ImageZoom = levelCap;
                 }
             }
             PersistLevels();
@@ -1424,7 +1503,10 @@ namespace AeroSceneryNG.UI
             {
                 if (imageZoom > max) ImageZoom = max;
                 foreach (var layer in Layers)
-                    if (layer.ImageZoom > max) layer.ImageZoom = max;
+                {
+                    int levelCap = Math.Min(max, MosaicComposer.MaxZoomForLevel(layer.Level));
+                    if (layer.ImageZoom > levelCap) layer.ImageZoom = levelCap;
+                }
             }
             finally
             {
@@ -1436,6 +1518,52 @@ namespace AeroSceneryNG.UI
         private void NudgeGridLevel(int delta)
         {
             GridLevel = gridLevel + delta;
+        }
+
+        private void NudgeElevationLevel(int delta)
+        {
+            ElevationLevel = elevationLevel + delta;
+        }
+
+        private async Task DownloadBuildingsAsync()
+        {
+            if (IsRunning) return;
+            if (!HasSelection)
+            {
+                StatusMessage = Loc.T("请先在地图上框选区域");
+                return;
+            }
+
+            IsRunning = true;
+            StatusMessage = Loc.T("下载 OSM 建筑轮廓…");
+            try
+            {
+                string root = Path.Combine(cache.RootDirectory, "buildings");
+                List<BuildingFootprint> list = await OsmBuildings.LoadAsync(
+                    selection.North, selection.South, selection.East, selection.West, root);
+                if (list.Count == 0)
+                {
+                    StatusMessage = Loc.F("未获取到建筑轮廓：{0}",
+                        string.IsNullOrWhiteSpace(OsmBuildings.LastError) ? "Overpass 无返回" : OsmBuildings.LastError);
+                    return;
+                }
+
+                string file = Path.Combine(root,
+                    string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "buildings_{0:F3}_{1:F3}.json", selection.South, selection.West));
+                OsmBuildings.SaveSimple(list, file);
+                BuildingsFile = file;
+                GenerateBuildings = true;
+                StatusMessage = Loc.F("已下载 {0} 个建筑轮廓", list.Count);
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = Loc.F("建筑轮廓下载失败：{0}", ex.Message);
+            }
+            finally
+            {
+                IsRunning = false;
+            }
         }
 
         private string CacheRoot()
@@ -1501,6 +1629,50 @@ namespace AeroSceneryNG.UI
             var levelZooms = Layers.Where(l => l.ImageZoom > 0)
                                     .ToDictionary(l => l.Level, l => l.ImageZoom);
 
+            // Building data: a file chosen in settings wins; otherwise fall back to a single
+            // OSM PBF or Overpass JSON already dropped into Documents\AeroSceneryNG\buildings.
+            string effectiveBuildings = buildingsFile ?? "";
+            if (generateBuildings && string.IsNullOrWhiteSpace(effectiveBuildings))
+            {
+                string autoDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                    "AeroSceneryNG", "buildings");
+                if (Directory.Exists(autoDir))
+                {
+                    var pbfs = Directory.GetFiles(autoDir, "*.osm.pbf");
+                    if (pbfs.Length == 1)
+                    {
+                        effectiveBuildings = pbfs[0];
+                    }
+                    else if (pbfs.Length == 0)
+                    {
+                        var jsons = Directory.GetFiles(autoDir, "*.json");
+                        if (jsons.Length == 1)
+                        {
+                            effectiveBuildings = jsons[0];
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(effectiveBuildings))
+                    {
+                        BuildingsFile = effectiveBuildings;
+                    }
+                }
+            }
+
+            if (generateBuildings && string.IsNullOrWhiteSpace(effectiveBuildings))
+            {
+                string checkDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                    "AeroSceneryNG", "buildings");
+                if (Directory.Exists(checkDir) &&
+                    Directory.GetFiles(checkDir, "*.osm.pbf").Length > 1)
+                {
+                    StatusMessage = Loc.T("检测到多个离线 PBF，请在设置中选择对应的城市文件");
+                    return;
+                }
+            }
+
             var job = new SceneryJob
             {
                 Source = selectedSource,
@@ -1522,6 +1694,9 @@ namespace AeroSceneryNG.UI
                 FsgDirectory = fsgDirectory,
                 PackageTme = packageTme,
                 GenerateElevation = generateElevation,
+                ElevationLevel = elevationLevel,
+                GenerateBuildings = generateBuildings,
+                BuildingsFile = effectiveBuildings,
                 SceneryName = AppSettings.SanitiseName(sceneryName),
                 SkipExisting = skipExisting,
                 DownloadThreads = downloadThreads,

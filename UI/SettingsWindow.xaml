@@ -170,6 +170,20 @@
 
                     <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,18"/>
 
+                    <TextBlock Text="{ui:Tr Key='建筑数据（可选）'}" Style="{StaticResource SectionLabel}"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="BuildingsFileBox" Style="{StaticResource FlatTextBox}"/>
+                        <Button Grid.Column="1" Content="{ui:Tr Key='浏览'}" Style="{StaticResource GhostButton}" Margin="8,0,0,0" Click="BrowseBuildings_Click"/>
+                    </Grid>
+                    <TextBlock Text="{ui:Tr Key='留空时按选区在线拉取 Overpass；也可选择本地 Overpass JSON 或 .osm.pbf（Geofabrik/BBBike 城市提取）。'}"
+                               Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+
+                    <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,18"/>
+
                     <TextBlock Text="{ui:Tr Key='附加输出'}" Style="{StaticResource SectionLabel}"/>
                     <CheckBox x:Name="SaveOriginalCheck" Style="{StaticResource FlatCheck}" Content="{ui:Tr Key='同时保存未处理原图（PNG）'}"
                               IsChecked="False" Checked="Original_Checked" Unchecked="Original_Checked"/>

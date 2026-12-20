@@ -175,5 +175,18 @@ namespace AeroSceneryNG.Core
         {
             return Math.Clamp(afsLevel + 3, 0, 19);
         }
+
+        /// <summary>
+        /// Highest image zoom an AFS level can use without exceeding the source-tile budget of
+        /// <see cref="ComposeAsync"/>. A level covers 256·2^(Z−L) source pixels per side, so one
+        /// AFS tile needs 2^(2·(Z−L)) source tiles: Z−L = 7 lands exactly on the 16 384-tile guard
+        /// before its few pixels of margin are counted, which would fail at run time, while Z−L = 6
+        /// (4 096 tiles) always fits. Anything above Z−L = 4 is pure supersampling anyway, because
+        /// the output is fixed at 2048 px.
+        /// </summary>
+        public static int MaxZoomForLevel(int afsLevel)
+        {
+            return afsLevel + 6;
+        }
     }
 }

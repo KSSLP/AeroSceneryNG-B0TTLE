@@ -102,8 +102,8 @@ namespace AeroSceneryNG.Core
                 ["手机 FSG"] = "Mobile FSG",
                 ["两者都要"] = "Both",
                 ["同时生成地形高程（DEM，电脑版）"] = "Also generate terrain elevation (DEM, desktop)",
-                ["Level 10 · 输出到 scenery/elevation 目录，需勾选安装才会复制进游戏"] =
-                    "Level 10 · written to scenery/elevation; enable install to copy it into the sim",
+                ["Level 10 默认；L11–L13 为实验高精度。输出到 scenery/elevation，需勾选安装才会复制进游戏"] =
+                    "Level 10 is the default; L11–L13 are experimental higher resolutions. Written to scenery/elevation; enable install to copy it into the sim",
                 ["电脑版 · DXT1 纹理 · 最高 Level 15 / 影像 Z19"] =
                     "Desktop · DXT1 · up to Level 15 / imagery Z19",
                 ["手机版 · ETC2 纹理 · 最高 Level 14 / 影像 Z17"] =
@@ -290,11 +290,33 @@ namespace AeroSceneryNG.Core
                 ["下载 {0}"] = "Downloading {0}",
                 ["失败 {0}：{1}"] = "Failed {0}: {1}",
                 ["生成地形高程：0 / {0}…"] = "Generating elevation: 0 / {0}…",
+                ["生成地形高程 L{0}：0 / {1}…"] = "Generating elevation L{0}: 0 / {1}…",
+                ["读取 OSM 建筑轮廓…"] = "Reading OSM building footprints…",
+                ["建筑轮廓读取失败：{0}"] = "Reading building footprints failed: {0}",
+                ["下载 OSM 建筑轮廓…"] = "Downloading OSM building footprints…",
+                ["未获取到建筑轮廓：{0}"] = "No building footprints received: {0}",
+                ["已下载 {0} 个建筑轮廓"] = "Downloaded {0} building footprints",
+                ["建筑轮廓下载失败：{0}"] = "Building footprint download failed: {0}",
+                [" + 建筑体块"] = " + buildings",
+                ["地形 L{0}"] = "Elevation L{0}",
+                ["检测到多个离线 PBF，请在设置中选择对应的城市文件"] =
+                    "Several offline PBF files found; pick the right city file in settings",
+                ["请先在地图上框选区域"] = "Select an area on the map first",
+                ["地形精度"] = "Elevation resolution",
+                ["建筑体块（OSM，实验）"] = "Building blocks (OSM, experimental)",
+                ["下载 OSM 数据"] = "Download OSM data",
+                ["建筑数据（可选）"] = "Building data (optional)",
+                ["选择建筑轮廓文件"] = "Select building footprint file",
+                ["留空时按选区在线拉取 Overpass；也可选择本地 Overpass JSON 或 .osm.pbf（Geofabrik/BBBike 城市提取）。"] =
+                    "Left empty, Overpass is queried for the current selection; you can also pick a local Overpass JSON or .osm.pbf (Geofabrik/BBBike city extract).",
+                ["内置 Store 打包，挂靠 TME 文件名做根目录，无需第三方压缩软件"] =
+                    "Built-in stored ZIP; the TME file name is used as the root folder, so no third-party packer is needed",
                 ["高程 {0} / {1}：{2}"] = "Elevation {0} / {1}: {2}",
                 ["高程 {0}：{1}"] = "Elevation {0}: {1}",
                 ["安装高程到 Aerofly FS 4…"] = "Installing elevation into Aerofly FS 4…",
                 ["安装到 Aerofly FS 4…"] = "Installing into Aerofly FS 4…",
                 ["打包 FSG _images.tme…"] = "Packing FSG _images.tme…",
+                ["打包 FSG TME…"] = "Packing FSG TME…",
                 ["复制到 FSG 目录失败：{0}"] = "Copying to the FSG folder failed: {0}",
                 ["完成：{0} 个区块，{1:F1} MB，用时 {2:F0} 秒{3}"] =
                     "Done: {0} tiles, {1:F1} MB in {2:F0}s{3}",

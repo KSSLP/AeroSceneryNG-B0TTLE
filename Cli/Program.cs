@@ -114,7 +114,8 @@ namespace AeroSceneryNG.Cli
                 foreach (int level in levels)
                 {
                     int effectiveZoom = levelZooms.TryGetValue(level, out int lz) ? lz : zoom > 0 ? zoom : MosaicComposer.AutoZoom(level);
-                    effectiveZoom = Math.Clamp(effectiveZoom, 0, target.MaxImageZoom());
+                    effectiveZoom = Math.Clamp(effectiveZoom, 0,
+                        Math.Min(target.MaxWrittenZoom(), MosaicComposer.MaxZoomForLevel(level)));
                     Console.WriteLine("  级别 " + level + " · 影像 Z" + effectiveZoom);
                     foreach (Afs2Tile tile in Afs2Grid.TilesForBounds(north, south, east, west, level))
                     {
@@ -141,7 +142,10 @@ namespace AeroSceneryNG.Cli
                 InstallIntoScenery = !string.IsNullOrWhiteSpace(install),
                 FsgDirectory = Get(options, "fsg-dir", null),
                 PackageTme = !options.ContainsKey("no-tme"),
-                GenerateElevation = options.ContainsKey("elevation"),
+                GenerateElevation = options.ContainsKey("elevation") || options.ContainsKey("buildings") || options.ContainsKey("buildings-file"),
+                ElevationLevel = GetInt(options, "elevation-level", 10),
+                GenerateBuildings = options.ContainsKey("buildings") || options.ContainsKey("buildings-file"),
+                BuildingsFile = Get(options, "buildings-file", null),
                 SaveOriginalImages = options.ContainsKey("originals"),
                 OriginalImagesDirectory = Get(options, "originals-dir",
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AeroSceneryNG", "originals")),
@@ -221,6 +225,9 @@ namespace AeroSceneryNG.Cli
             Console.WriteLine("  --fsg-dir <目录>            复制 fsg_scenery_* 到手机工作目录");
             Console.WriteLine("  --no-tme                    不生成 _images.tme");
             Console.WriteLine("  --elevation                 同时生成 Level 10 地形高程 .tth（Terrarium DEM）");
+            Console.WriteLine("  --elevation-level 10..13    地形网格精度（默认 10 与官方一致；11–13 为实验高精度）");
+            Console.WriteLine("  --buildings                 把 OSM 建筑轮廓烘焙成 2.5D 体块（实验，需配合 --elevation）");
+            Console.WriteLine("  --buildings-file <文件>     离线建筑轮廓：Overpass JSON 或 .osm.pbf，跳过网络下载");
             Console.WriteLine("  --originals                 同时保存未处理 2048² 原图 PNG（默认关闭）");
             Console.WriteLine("  --originals-dir <目录>      原图输出目录（默认 文档\\AeroSceneryNG\\originals）");
             Console.WriteLine("  --workers N                 编码线程（默认 CPU/2，最多 6）");

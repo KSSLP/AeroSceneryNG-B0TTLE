@@ -225,18 +225,18 @@ namespace AeroSceneryNG.UI
             }
             else
             {
+                // The task/log views sit in higher z-order over the config page.  The
+                // IsTaskView binding collapses them, but animations bound to the
+                // local Visibility property can keep the overlay hit-testable while
+                // returning.  Explicitly collapse and clear any leftover animations.
+                TaskView.BeginAnimation(OpacityProperty, null);
+                TaskTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+                TaskView.Visibility = Visibility.Collapsed;
+                TaskView.Opacity = 0;
+
                 ConfigView.Visibility = Visibility.Visible;
                 ConfigView.Opacity = 1;
-                ConfigView.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
-                {
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                    FillBehavior = FillBehavior.Stop
-                });
-                ConfigTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(180))
-                {
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                    FillBehavior = FillBehavior.Stop
-                });
+                ConfigTranslate.Y = 0;
             }
         }
 

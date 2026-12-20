@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -48,6 +47,15 @@ namespace AeroSceneryNG.Core
 
         public bool GenerateElevation { get; set; }
 
+        /// <summary>AFS elevation grid level used when <see cref="GenerateElevation"/> is on (10-13).</summary>
+        public int ElevationLevel { get; set; } = 10;
+
+        /// <summary>Burn approximate 2.5D OSM building blocks into the generated elevation (experimental).</summary>
+        public bool GenerateBuildings { get; set; }
+
+        /// <summary>Optional local Overpass JSON or OSM PBF; when set no network building download happens.</summary>
+        public string BuildingsFile { get; set; }
+
         public string SceneryName { get; set; } = "MyScenery";
 
         public bool SkipExisting { get; set; } = true;
@@ -67,12 +75,16 @@ namespace AeroSceneryNG.Core
 
         public int ResolveZoom(int level)
         {
+            // Never ask for more source tiles than MosaicComposer can fetch: a low level with a
+            // high zoom (for example L9 at Z17) would otherwise abort the whole run with
+            // "超出合理范围" instead of quietly using the finest zoom that fits.
+            int cap = Math.Min(Target.MaxWrittenZoom(), MosaicComposer.MaxZoomForLevel(level));
             int z;
             if (LevelZooms != null && LevelZooms.TryGetValue(level, out z) && z > 0)
-                return Math.Clamp(z, 0, Target.MaxImageZoom());
+                return Math.Clamp(z, 0, cap);
             if (ImageZoom > 0)
-                return Math.Clamp(ImageZoom, 0, Target.MaxImageZoom());
-            return Math.Clamp(MosaicComposer.AutoZoom(level), 0, Target.MaxImageZoom());
+                return Math.Clamp(ImageZoom, 0, cap);
+            return Math.Clamp(MosaicComposer.AutoZoom(level), 0, cap);
         }
     }
 
@@ -140,6 +152,7 @@ namespace AeroSceneryNG.Core
 
             List<TilePlan> plans = Plan(job, fs4Images, fsgImages);
             if (plans.Count == 0) throw new InvalidOperationException(Loc.T("选择范围内没有可生成的区块。"));
+            if (fsgImages != null) PruneStaleFsgImages(fsgImages);
 
             int workers = RecommendedWorkers(job.WorkerThreads);
             int done = 0;
@@ -421,25 +434,80 @@ namespace AeroSceneryNG.Core
             string elevationDirectory = null;
             if (job.GenerateElevation)
             {
-                List<Afs2Tile> tiles = Afs2Grid.TilesForBounds(job.North, job.South, job.East, job.West, 10);
+                int elevationLevel = Math.Clamp(job.ElevationLevel, 10, 13);
+                List<Afs2Tile> tiles = Afs2Grid.TilesForBounds(job.North, job.South, job.East, job.West, elevationLevel);
                 if (tiles.Count > 0)
                 {
                     elevationDirectory = job.Target.WantsFs4() ? Path.Combine(output, "fs4", "scenery", "elevation") : Path.Combine(output, "elevation");
                     Directory.CreateDirectory(elevationDirectory);
                     string elevationCache = Path.Combine(output, ".elevation-cache");
-                    int elevationDone = 0;
-                    report(plans.Count, Loc.F("生成地形高程：0 / {0}…", tiles.Count), "高程", "", true);
 
-                    await Parallel.ForEachAsync(tiles, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct }, async (tile, token) =>
+                    // Building footprints come from a local Overpass JSON / OSM PBF when one is
+                    // configured, otherwise from Overpass itself.  A failed download only leaves
+                    // the terrain untouched; it must not abort scenery generation.
+                    List<BuildingFootprint> buildings = null;
+                    if (job.GenerateBuildings)
                     {
-                        string fileName = Afs2Grid.TileName(10, tile.GridX, tile.GridY).Replace("map_", "maph_") + ".tth";
+                        report(plans.Count, Loc.T("读取 OSM 建筑轮廓…"), "高程", "", true);
+                        try
+                        {
+                            string loadError = "";
+                            if (!string.IsNullOrWhiteSpace(job.BuildingsFile))
+                            {
+                                string ext = Path.GetExtension(job.BuildingsFile);
+                                if (string.Equals(ext, ".pbf", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    buildings = OsmPbf.Load(job.BuildingsFile, job.North, job.South,
+                                        job.East, job.West, out loadError);
+                                }
+                                else
+                                {
+                                    buildings = OsmBuildings.LoadFile(job.BuildingsFile);
+                                    loadError = OsmBuildings.LastError;
+                                }
+                            }
+                            else
+                            {
+                                buildings = await OsmBuildings.LoadAsync(job.North, job.South, job.East,
+                                    job.West, elevationCache, ct).ConfigureAwait(false);
+                                loadError = OsmBuildings.LastError;
+                            }
+                            if (buildings.Count == 0 && !string.IsNullOrEmpty(loadError))
+                                noteError(Loc.F("建筑轮廓读取失败：{0}", loadError));
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                        catch (Exception ex)
+                        {
+                            noteError(Loc.F("建筑轮廓读取失败：{0}", ex.Message));
+                            buildings = new List<BuildingFootprint>();
+                        }
+                    }
+
+                    int elevationDone = 0;
+                    report(plans.Count, Loc.F("生成地形高程 L{0}：0 / {1}…", elevationLevel, tiles.Count), "高程", "", true);
+
+                    await Parallel.ForEachAsync(tiles, new ParallelOptions
+                    {
+                        MaxDegreeOfParallelism = elevationLevel > 10 ? 4 : 2,
+                        CancellationToken = ct
+                    }, async (tile, token) =>
+                    {
+                        string fileName = Afs2Grid.TileName(elevationLevel, tile.GridX, tile.GridY).Replace("map_", "maph_") + ".tth";
                         string path = Path.Combine(elevationDirectory, fileName);
                         try
                         {
                             if (!(job.SkipExisting && IsComplete(path)))
                             {
-                                ushort[] samples = await TerrariumDem.BuildTileAsync(10, tile.GridX, tile.GridY, elevationCache, token).ConfigureAwait(false);
-                                TthWriter.Write(path, 10, samples, TthWriter.GridSize, TthWriter.GridSize);
+                                ushort[] samples = await TerrariumDem.BuildTileAsync(elevationLevel, tile.GridX, tile.GridY, elevationCache, token).ConfigureAwait(false);
+                                if (buildings != null && buildings.Count > 0)
+                                {
+                                    // At L10 (~30 m per sample) real building heights turn into needles;
+                                    // damp them for the default level and keep full height only for the
+                                    // experimental higher-resolution levels.
+                                    BuildingRasterizer.Apply(samples, elevationLevel, tile.GridX, tile.GridY,
+                                        buildings, elevationLevel <= 10 ? 0.35 : 1.0);
+                                }
+                                TthWriter.Write(path, elevationLevel, samples, TthWriter.GridSize, TthWriter.GridSize);
                             }
                             int d = Interlocked.Increment(ref elevationDone);
                             report(plans.Count, Loc.F("高程 {0} / {1}：{2}", d, tiles.Count, fileName), "高程", fileName, true);
@@ -497,112 +565,33 @@ namespace AeroSceneryNG.Core
                 {
                     report(plans.Count, Loc.T("打包 FSG TME…"), "打包", "", true);
                     string tme = Path.Combine(output, "dlc_scenery_" + name + ".tme");
-                    string zipTarget = Path.Combine(output, "dlc_scenery_" + name + ".zip");
-                    string sourceDir = Path.Combine(output, "fsg"); 
-
-                    if (File.Exists(tme)) File.Delete(tme);
-                    if (File.Exists(zipTarget)) File.Delete(zipTarget);
-
-                    bool packedSuccessfully = false;
-
                     try
                     {
-                        if (job.PackerType == 1)
-                        {
-                            string rarPath = string.IsNullOrWhiteSpace(job.PackerPath) ? @"C:\Program Files\WinRAR\WinRAR.exe" : job.PackerPath;
-                            if (File.Exists(rarPath))
-                            {
-                                string args = $"a -afzip -m0 -r -ep1 \"{zipTarget}\" \"{Path.Combine(sourceDir, "dlc_scenery_" + name)}\"";
-                                RunProcess(rarPath, args);
-                                packedSuccessfully = true;
-                            }
-                        }
-                        else if (job.PackerType == 2)
-                        {
-                            string sevenZipPath = string.IsNullOrWhiteSpace(job.PackerPath) ? @"C:\Program Files\7-Zip\7z.exe" : job.PackerPath;
-                            if (File.Exists(sevenZipPath))
-                            {
-                                string args = $"a -tzip -mx=0 -r \"{zipTarget}\" \"{Path.Combine(sourceDir, "dlc_scenery_" + name)}\"";
-                                RunProcess(sevenZipPath, args);
-                                packedSuccessfully = true;
-                            }
-                        }
-                        else if (job.PackerType == 3)
-                        {
-                            string bandiZipPath = string.IsNullOrWhiteSpace(job.PackerPath) ? @"C:\Program Files\Bandizip\bz.exe" : job.PackerPath;
-                            string sourceRoot = Path.Combine(sourceDir, "dlc_scenery_" + name);
-
-                            if (File.Exists(bandiZipPath))
-                            {
-                                string args = $"c -r -l:0 -storeroot:yes -fmt:zip \"{zipTarget}\" \"{sourceRoot}\"";
-                                RunProcess(bandiZipPath, args);
-                                packedSuccessfully = File.Exists(zipTarget);
-                            }
-
-                            if (File.Exists(zipTarget)) File.Delete(zipTarget);
-
-                            using (var zipArchive = ZipFile.Open(zipTarget, ZipArchiveMode.Create))
-                            {
-                                zipArchive.CreateEntry("dlc_scenery_" + name + "/");
-                                foreach (string dir in Directory.EnumerateDirectories(sourceRoot, "*", SearchOption.AllDirectories))
-                                {
-                                    string relDir = dir.Substring(sourceRoot.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                                    zipArchive.CreateEntry("dlc_scenery_" + name + "/" + relDir.Replace('\\', '/') + "/");
-                                }
-                                foreach (string file in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
-                                {
-                                    string relPath = file.Substring(sourceRoot.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                                    string entryName = "dlc_scenery_" + name + "/" + relPath.Replace('\\', '/');
-                                    var entry = zipArchive.CreateEntry(entryName, CompressionLevel.NoCompression);
-                                    using (var es = entry.Open())
-                                    using (var fs = File.OpenRead(file))
-                                        fs.CopyTo(es);
-                                }
-                            }
-                            packedSuccessfully = true;
-                        }
-
-                        if (!packedSuccessfully)
-                        {
-                            using (var zipArchive = ZipFile.Open(tme, ZipArchiveMode.Create))
-                            {
-                                foreach (string file in Directory.EnumerateFiles(Path.Combine(sourceDir, "dlc_scenery_" + name), "*", SearchOption.AllDirectories))
-                                {
-                                    string relPath = file.Substring(Path.Combine(sourceDir, "dlc_scenery_" + name).Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                                    string entryName = "dlc_scenery_" + name + "/" + relPath.Replace('\\', '/');
-                                    
-                                    var entry = zipArchive.CreateEntry(entryName, CompressionLevel.NoCompression);
-                                    using (var entryStream = entry.Open())
-                                    using (var fileStream = File.OpenRead(file))
-                                    {
-                                        fileStream.CopyTo(entryStream);
-                                    }
-                                }
-                            }
-                            packedSuccessfully = true;
-                        }
-
-                        if (packedSuccessfully && File.Exists(zipTarget))
-                        {
-                            File.Move(zipTarget, tme);
-                        }
+                        // FSG only loads a Store (uncompressed) ZIP whose root folder equals the
+                        // TME file name and whose scenery/images/ directory entries are explicit.
+                        // Only this run's planned tiles are packaged, so leftover files from old
+                        // names or regions never end up inside the new TME.
+                        TmePackager.PackImages(fsgRoot, tme,
+                            plans.Where(p => !string.IsNullOrWhiteSpace(p.FsgPath)).Select(p => p.FsgPath));
+                        summary.TmePath = tme;
                     }
                     catch (Exception ex)
                     {
                         errors.Enqueue("打包失败：" + ex.Message);
                     }
-                    
-                    summary.TmePath = tme;
                 }
 
                 if (!string.IsNullOrWhiteSpace(job.FsgDirectory))
                 {
                     try
                     {
-                        string sourceRoot = fsgRoot;
-                        string destRoot = Path.Combine(job.FsgDirectory, "dlc_scenery_" + name);
                         Directory.CreateDirectory(job.FsgDirectory);
-                        CopyTree(sourceRoot, destRoot);
+                        CopyTree(fsgRoot, Path.Combine(job.FsgDirectory, "dlc_scenery_" + name));
+                        if (!string.IsNullOrWhiteSpace(summary.TmePath) && File.Exists(summary.TmePath))
+                        {
+                            File.Copy(summary.TmePath,
+                                Path.Combine(job.FsgDirectory, Path.GetFileName(summary.TmePath)), true);
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -620,25 +609,10 @@ namespace AeroSceneryNG.Core
             return summary;
         }
 
-        private static void RunProcess(string exePath, string arguments)
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = exePath,
-                Arguments = arguments,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using (var proc = Process.Start(psi))
-            {
-                if (proc != null) proc.WaitForExit();
-            }
-        }
-
         private static List<TilePlan> Plan(SceneryJob job, string fs4Images, string fsgImages)
         {
             var plans = new List<TilePlan>();
-            int maxLevel = job.Target.MaxAfLevel();
+            int maxLevel = job.Target.MaxWrittenLevel();
             var levels = job.Levels.Distinct().Where(l => l >= 8 && l <= maxLevel).OrderBy(l => l).ToList();
 
             List<Afs2Tile> selected = job.SelectedCells != null && job.SelectedCells.Count > 0
@@ -666,7 +640,10 @@ namespace AeroSceneryNG.Core
                         Tile = tile,
                         Zoom = zoom,
                         Fs4Path = fs4Images == null ? null : Path.Combine(fs4Images, square, file),
-                        FsgPath = fsgImages == null ? null : Path.Combine(fsgImages, square, file)
+                        // FSG wants every TTC flat under dlc_scenery_<name>/scenery/images/.
+                        // The level-9 <square> subfolder is an FS4-only convention; phones
+                        // can silently fail to load a TME that nests the tiles one level deeper.
+                        FsgPath = fsgImages == null ? null : Path.Combine(fsgImages, file)
                     });
                 }
             }
@@ -680,6 +657,26 @@ namespace AeroSceneryNG.Core
                 return File.Exists(path) && new FileInfo(path).Length > 512;
             }
             catch (IOException) { return false; }
+        }
+
+        /// <summary>
+        /// FSG tiles are rewritten flat under dlc_scenery_&lt;name&gt;/scenery/images/. Older forks
+        /// nested them in a map_09_* folder, which the phone does not load (and which the TME
+        /// packager would otherwise pick up as a second copy). Only that one package folder is
+        /// touched; other scenery names and the FS4 tree are left alone.
+        /// </summary>
+        private static void PruneStaleFsgImages(string fsgImages)
+        {
+            try
+            {
+                if (!Directory.Exists(fsgImages)) return;
+                foreach (string dir in Directory.EnumerateDirectories(fsgImages))
+                    Directory.Delete(dir, true);
+                foreach (string file in Directory.EnumerateFiles(fsgImages))
+                    File.Delete(file);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         private static void Report(IProgress<SceneryProgress> progress, double fraction, int total,
