@@ -6,8 +6,8 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>com.aeroscenery.mobile</ApplicationId>
-    <ApplicationVersion>15</ApplicationVersion>
-    <ApplicationDisplayVersion>0.15</ApplicationDisplayVersion>
+    <ApplicationVersion>16</ApplicationVersion>
+    <ApplicationDisplayVersion>0.16</ApplicationDisplayVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
@@ -31,7 +31,6 @@
     <Compile Include="..\Core\MapSource.cs" Link="Core\MapSource.cs" />
     <Compile Include="..\Core\MapSources.cs" Link="Core\MapSources.cs" />
     <Compile Include="..\Core\MosaicComposer.cs" Link="Core\MosaicComposer.cs" />
-    <Compile Include="..\Core\SceneryBuilder.cs" Link="Core\SceneryBuilder.cs" />
     <Compile Include="..\Core\SceneryTarget.cs" Link="Core\SceneryTarget.cs" />
     <Compile Include="..\Core\TileMath.cs" Link="Core\TileMath.cs" />
     <Compile Include="..\Core\TileSelection.cs" Link="Core\TileSelection.cs" />
