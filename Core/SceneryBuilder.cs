@@ -442,13 +442,14 @@ namespace AeroSceneryNG.Core
                     Directory.CreateDirectory(elevationDirectory);
                     string elevationCache = Path.Combine(output, ".elevation-cache");
 
-                    // Building footprints come from a local Overpass JSON / OSM PBF when one is
-                    // configured, otherwise from Overpass itself.  A failed download only leaves
-                    // the terrain untouched; it must not abort scenery generation.
+                    // Building footprints come from a local JSON / OSM PBF when one is configured,
+                    // otherwise from Overture Maps' global building tiles (with Overpass mirrors as
+                    // a fallback). A failed download only leaves the terrain untouched; it must
+                    // not abort scenery generation.
                     List<BuildingFootprint> buildings = null;
                     if (job.GenerateBuildings)
                     {
-                        report(plans.Count, Loc.T("读取 OSM 建筑轮廓…"), "高程", "", true);
+                            report(plans.Count, Loc.T("读取建筑轮廓…"), "高程", "", true);
                         try
                         {
                             string loadError = "";

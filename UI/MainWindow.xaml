@@ -46,7 +46,7 @@
                     <TextBlock Text="NG" Margin="5,0,0,0" VerticalAlignment="Center" FontSize="14" FontWeight="Bold"
                                Foreground="{DynamicResource AccentBrush}"/>
                     <Border Background="{DynamicResource SubtleBrush}" CornerRadius="6" Padding="7,2" Margin="11,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="B0TTLE2.40" FontSize="10" Foreground="{DynamicResource MutedBrush}"/>
+                        <TextBlock Text="B0TTLE-2.41" FontSize="10" Foreground="{DynamicResource MutedBrush}"/>
                     </Border>
                     <TextBlock Text="{ui:Tr Key='Aerofly FS 4 / FS Global 地景生成器'}" Margin="14,0,0,0" VerticalAlignment="Center"
                                FontSize="11.5" Foreground="{DynamicResource MutedBrush}"/>
@@ -233,9 +233,9 @@
                                     <Button Content="+" Style="{StaticResource MiniButton}" Command="{Binding ElevationLevelPlusCommand}" Margin="3,0,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,0">
-                                    <CheckBox Content="{ui:Tr Key='建筑体块（OSM，实验）'}" Style="{StaticResource FlatCheck}"
+                                    <CheckBox Content="{ui:Tr Key='建筑体块（Overture/OSM，实验）'}" Style="{StaticResource FlatCheck}"
                                               IsChecked="{Binding GenerateBuildings}" FontSize="10.5"/>
-                                    <Button Content="{ui:Tr Key='下载 OSM 数据'}" Style="{StaticResource MiniButton}"
+                                    <Button Content="{ui:Tr Key='下载建筑数据'}" Style="{StaticResource MiniButton}"
                                             Command="{Binding DownloadBuildingsCommand}" Margin="8,0,0,0" MinWidth="92"/>
                                 </StackPanel>
                                 <TextBlock Grid.Row="2" Text="{Binding BuildingsFile}" Style="{StaticResource Muted}" FontSize="9.5"

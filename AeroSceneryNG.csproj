@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -10,13 +10,14 @@
     <AssemblyName>AeroSceneryNGB0TTLE</AssemblyName>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
-    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <NoWarn>CS1591</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>2.40.0</Version>
-    <FileVersion>2.40.0.0</FileVersion>
-    <AssemblyVersion>2.40.0.0</AssemblyVersion>
+    <Version>2.41.0</Version>
+    <FileVersion>2.41.0.0</FileVersion>
+    <AssemblyVersion>2.41.0.0</AssemblyVersion>
+    <InformationalVersion>B0TTLE-2.41</InformationalVersion>
     <Company>AeroScenery NG-B0TTLE</Company>
     <Product>AeroScenery NG-B0TTLE</Product>
     <Description>AeroFly FS4 / FS Global scenery generator</Description>

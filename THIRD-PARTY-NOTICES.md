@@ -80,6 +80,15 @@
 
 # AeroFly, Aerofly FS 4, 和 Aerofly FS Global 是其各自所有者的商标。本项目是一个独立工具，不附带任何官方游戏内容。
 
+## 建筑轮廓数据（Overture Maps / OpenStreetMap）
+
+“建筑体块”功能默认从 Overture Maps 的公共建筑瓦片档案下载（`tiles.overturemaps.org` / AWS S3，PMTiles 格式，仅按需读取选区瓦片），失败时回退到 OpenStreetMap Overpass 公共镜像，或读取用户提供的本地文件。程序不内嵌任何建筑数据。
+
+- Overture Maps Foundation：https://overturemaps.org ，归属要求见 https://docs.overturemaps.org/attribution 。Overture 建筑数据融合自 OpenStreetMap（ODbL 1.0）、Microsoft Global ML Building Footprints（ODbL）、Google Open Buildings（CC-BY-4.0）、Esri Community Maps 等开放来源，具体来源标注记录在每个要素的 `sources` 属性中。
+- © OpenStreetMap contributors，Open Database License (ODbL) 1.0：https://www.openstreetmap.org/copyright
+- 下载到的建筑轮廓衍生素材（如 `buildings_*.json`）与生成的地景一并分发时，使用者应保留上述归属说明并遵守 ODbL 的相同方式共享要求。Overture Maps 与 OpenStreetMap 均与本项目无附属或背书关系。
+- PMTiles v3 与 Mapbox Vector Tile 2.1 的读取逻辑为本项目自行编写的纯净 C# 实现（`Tth/PmtilesArchive.cs`、`Tth/MvtBuildings.cs`），未引入额外第三方库或程序集。
+
 # 
 
 # \## 官方转换器调用声明
@@ -87,4 +96,3 @@
 # 
 
 # 本项目在工作流中会调用 IPACS 官方提供的 `Aerofly Content Converter` 工具（需用户自行安装）。本项目源码中不包含任何官方工具的可执行文件或反编译代码，仅通过标准配置文件（`config.tmc`）调用其公开接口，符合官方 SDK 的使用规范。
-

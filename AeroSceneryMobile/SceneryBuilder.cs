@@ -53,7 +53,7 @@ namespace AeroSceneryNG.Core
         /// <summary>Burn approximate 2.5D OSM building blocks into the generated elevation (experimental).</summary>
         public bool GenerateBuildings { get; set; }
 
-        /// <summary>Optional local Overpass JSON or OSM PBF; when set no network building download happens.</summary>
+        /// <summary>Optional local buildings JSON or OSM PBF; when set no network building download happens.</summary>
         public string BuildingsFile { get; set; }
 
         public string SceneryName { get; set; } = "MyScenery";
@@ -204,12 +204,12 @@ namespace AeroSceneryNG.Core
 
             report(0, Loc.F("准备中：共 {0} 个区块 · 真流水线并行模式已开启", plans.Count), "准备", "", true);
 
-            // FSG 手机端不加载高程 .tth，所以 OSM 建筑体块改为直接画进影像（MosaicBuildingPainter）。
-            // 与 PC 一样：先从本地文件或 Overpass 抓取一次，失败不中断生成。
+            // FSG 手机端不加载高程 .tth，所以建筑体块改为直接画进影像（MosaicBuildingPainter）。
+            // 与 PC 一样：先从本地文件或在线源（Overture Maps 优先，Overpass 兜底）抓取一次，失败不中断生成。
             List<BuildingFootprint> mosaicBuildings = null;
             if (job.GenerateBuildings)
             {
-                report(plans.Count, Loc.T("读取 OSM 建筑轮廓…"), "建筑", "", true);
+                report(plans.Count, Loc.T("读取建筑轮廓…"), "建筑", "", true);
                 try
                 {
                     string loadError = "";
@@ -464,13 +464,14 @@ namespace AeroSceneryNG.Core
                     Directory.CreateDirectory(elevationDirectory);
                     string elevationCache = Path.Combine(output, ".elevation-cache");
 
-                    // Building footprints come from a local Overpass JSON / OSM PBF when one is
-                    // configured, otherwise from Overpass itself.  A failed download only leaves
-                    // the terrain untouched; it must not abort scenery generation.
+                    // Building footprints come from a local JSON / OSM PBF when one is configured,
+                    // otherwise from Overture Maps' global building tiles (Overpass mirrors as a
+                    // fallback). A failed download only leaves the terrain untouched; it must
+                    // not abort scenery generation.
                     List<BuildingFootprint> buildings = null;
                     if (job.GenerateBuildings)
                     {
-                        report(plans.Count, Loc.T("读取 OSM 建筑轮廓…"), "高程", "", true);
+                        report(plans.Count, Loc.T("读取建筑轮廓…"), "高程", "", true);
                         try
                         {
                             string loadError = "";

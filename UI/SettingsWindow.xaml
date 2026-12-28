@@ -179,7 +179,7 @@
                         <TextBox x:Name="BuildingsFileBox" Style="{StaticResource FlatTextBox}"/>
                         <Button Grid.Column="1" Content="{ui:Tr Key='浏览'}" Style="{StaticResource GhostButton}" Margin="8,0,0,0" Click="BrowseBuildings_Click"/>
                     </Grid>
-                    <TextBlock Text="{ui:Tr Key='留空时按选区在线拉取 Overpass；也可选择本地 Overpass JSON 或 .osm.pbf（Geofabrik/BBBike 城市提取）。'}"
+                    <TextBlock Text="{ui:Tr Key='留空时按选区在线下载：优先 Overture Maps 全球建筑瓦片（免密钥，Cloudflare/AWS CDN），不可用时自动回退到 Overpass 镜像；也可选择本地 JSON 或 .osm.pbf（Geofabrik/BBBike 城市提取）。'}"
                                Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
 
                     <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,18"/>

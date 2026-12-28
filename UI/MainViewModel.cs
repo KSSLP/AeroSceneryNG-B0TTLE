@@ -1535,7 +1535,7 @@ namespace AeroSceneryNG.UI
             }
 
             IsRunning = true;
-            StatusMessage = Loc.T("下载 OSM 建筑轮廓…");
+            StatusMessage = Loc.T("下载建筑轮廓（Overture Maps 优先）…");
             try
             {
                 string root = Path.Combine(cache.RootDirectory, "buildings");
@@ -1543,8 +1543,10 @@ namespace AeroSceneryNG.UI
                     selection.North, selection.South, selection.East, selection.West, root);
                 if (list.Count == 0)
                 {
-                    StatusMessage = Loc.F("未获取到建筑轮廓：{0}",
-                        string.IsNullOrWhiteSpace(OsmBuildings.LastError) ? "Overpass 无返回" : OsmBuildings.LastError);
+                    StatusMessage = string.IsNullOrWhiteSpace(OsmBuildings.LastError) && !string.IsNullOrEmpty(OsmBuildings.LastSource)
+                        ? Loc.F("该区域在 {0} 中没有建筑轮廓", OsmBuildings.LastSource)
+                        : Loc.F("未获取到建筑轮廓：{0}",
+                            string.IsNullOrWhiteSpace(OsmBuildings.LastError) ? "数据源无返回" : OsmBuildings.LastError);
                     return;
                 }
 
@@ -1554,7 +1556,8 @@ namespace AeroSceneryNG.UI
                 OsmBuildings.SaveSimple(list, file);
                 BuildingsFile = file;
                 GenerateBuildings = true;
-                StatusMessage = Loc.F("已下载 {0} 个建筑轮廓", list.Count);
+                StatusMessage = Loc.F("已从 {1} 下载 {0} 个建筑轮廓", list.Count,
+                    string.IsNullOrEmpty(OsmBuildings.LastSource) ? "Overture/Overpass" : OsmBuildings.LastSource);
             }
             catch (Exception ex)
             {

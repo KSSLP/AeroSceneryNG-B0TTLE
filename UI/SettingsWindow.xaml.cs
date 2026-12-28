@@ -159,7 +159,7 @@ namespace AeroSceneryNG.UI
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
                 Title = Loc.T("选择建筑轮廓文件"),
-                Filter = "Overpass JSON / OSM PBF (*.json;*.osm.pbf)|*.json;*.osm.pbf|All files (*.*)|*.*"
+                Filter = "建筑轮廓 JSON / OSM PBF (*.json;*.osm.pbf)|*.json;*.osm.pbf|All files (*.*)|*.*"
             };
             if (dialog.ShowDialog() == true) BuildingsFileBox.Text = dialog.FileName;
         }

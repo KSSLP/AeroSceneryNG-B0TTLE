@@ -6,8 +6,8 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>com.aeroscenery.mobile</ApplicationId>
-    <ApplicationVersion>16</ApplicationVersion>
-    <ApplicationDisplayVersion>0.16</ApplicationDisplayVersion>
+    <ApplicationVersion>17</ApplicationVersion>
+    <ApplicationDisplayVersion>B0TTLE-0.17</ApplicationDisplayVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
@@ -49,6 +49,8 @@
     <Compile Include="..\Tth\TthFile.cs" Link="Tth\TthFile.cs" />
     <Compile Include="..\Tth\TthWriter.cs" Link="Tth\TthWriter.cs" />
     <Compile Include="..\Tth\OsmBuildings.cs" Link="Tth\OsmBuildings.cs" />
+    <Compile Include="..\Tth\PmtilesArchive.cs" Link="Tth\PmtilesArchive.cs" />
+    <Compile Include="..\Tth\MvtBuildings.cs" Link="Tth\MvtBuildings.cs" />
     <Compile Include="..\Tth\OsmPbf.cs" Link="Tth\OsmPbf.cs" />
     <Compile Include="..\Tth\BuildingRasterizer.cs" Link="Tth\BuildingRasterizer.cs" />
   </ItemGroup>

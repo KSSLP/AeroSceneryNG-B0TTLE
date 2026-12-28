@@ -57,8 +57,8 @@ public class MainActivity : Activity
     private bool isSearching;
     private int cacheLimitMb = 1024;        // 0 = 不限（PC 默认 1024 MB，自动清理最旧瓦片）
     private int gridLevel = 12;              // 微调网格级别（PC 的 GridLevel，9..14）
-    private bool generateBuildings;          // OSM 建筑体块（画进影像，实验）
-    private string buildingsFile = "";       // 本地 Overpass JSON（可选，留空走网络下载）
+    private bool generateBuildings;          // 建筑体块（画进影像，实验）
+    private string buildingsFile = "";       // 本地建筑轮廓 JSON（可选，留空走在线下载：Overture Maps 优先，Overpass 兜底）
 
     // ---- 从 PC 版移植的设置 ----
     private int imageZoom = -1;              // -1 = 自动（Level + 3）
@@ -155,7 +155,7 @@ public class MainActivity : Activity
         title.SetPadding(Dp(10), 0, 0, 0);
         header.AddView(title);
 
-        var version = MakeText("0.16", 10, muted);
+        var version = MakeText("B0TTLE-0.17", 10, muted);
         version.Background = (Round(card, 8));
         version.SetPadding(Dp(6), Dp(2), Dp(6), Dp(2));
         var vp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(8) };
@@ -566,9 +566,9 @@ public class MainActivity : Activity
         var waterColorEdit = AddEdit(container, "水面目标颜色 #RRGGBB", waterColor);
         var waterStrengthBar = AddSlider(container, "水面统一强度", waterStrength, 0, 100);
 
-        container.AddView(SectionLabel("建筑体块（OSM，实验）"));
-        var buildingsOn = AddCheck(container, "把 OSM 建筑体块画进影像（近似 2.5D，非高程）", generateBuildings);
-        var buildingsFileEdit = AddEdit(container, "本地建筑轮廓 JSON（可选，留空走 Overpass 下载）", buildingsFile);
+        container.AddView(SectionLabel("建筑体块（Overture/OSM，实验）"));
+        var buildingsOn = AddCheck(container, "把建筑体块画进影像（近似 2.5D，非高程）", generateBuildings);
+        var buildingsFileEdit = AddEdit(container, "本地建筑轮廓 JSON（可选，留空在线下载：优先 Overture Maps，回退 Overpass）", buildingsFile);
         var chooseBuildings = MakeButton("选择文件", false);
         chooseBuildings.Click += (s, e) => PickBuildingsFile(buildingsFileEdit);
         container.AddView(chooseBuildings, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(40)) { TopMargin = Dp(4) });
@@ -894,7 +894,7 @@ public class MainActivity : Activity
     }
 
     /// <summary>
-    /// Picks a local Overpass/GeoJSON-ish JSON file of building footprints via the storage
+    /// Picks a local JSON file of building footprints (Overpass-shaped or saved by the app) via the storage
     /// access framework. The chosen path is a content:// URI; we copy the content into app
     /// storage so OsmBuildings.LoadFile can read it with a plain path.
     /// </summary>
