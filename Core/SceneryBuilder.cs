@@ -201,8 +201,9 @@ namespace AeroSceneryNG.Core
             // 👇 新增：用于检测卡死的计时器变量
             long lastSuccessTime = Environment.TickCount64;
             int isDeadlockPrompted = 0;
+            int buildingStage = 0; // 建筑体块生成阶段：阈值放宽到 1 分钟
 
-            // 👇 新增：30秒死锁监控后台任务，支持自动重启
+            // 👇 新增：30秒死锁监控后台任务，支持自动重启（建筑体块生成阶段为 60 秒）
             var watchdogTask = Task.Run(async () =>
             {
                 while (!ct.IsCancellationRequested)
@@ -211,7 +212,8 @@ namespace AeroSceneryNG.Core
                     {
                         await Task.Delay(2000, ct); // 每 2 秒检查一次
 
-                        if (Environment.TickCount64 - Interlocked.Read(ref lastSuccessTime) > 30000)
+                        long deadlockTimeoutMs = Volatile.Read(ref buildingStage) != 0 ? 60000 : 30000;
+                        if (Environment.TickCount64 - Interlocked.Read(ref lastSuccessTime) > deadlockTimeoutMs)
                         {
                             if (Interlocked.CompareExchange(ref isDeadlockPrompted, 1, 0) == 0)
                             {
@@ -485,7 +487,12 @@ namespace AeroSceneryNG.Core
                     List<BuildingFootprint> buildings = null;
                     if (job.GenerateBuildings)
                     {
-                            report(plans.Count, Loc.T("读取建筑轮廓…"), "高程", "", true);
+                        // 建筑轮廓读取与体块烘焙较慢：进入该阶段后重置计时，超过 1 分钟无进展
+                        // 才触发自动重启及后续通知。
+                        Interlocked.Exchange(ref buildingStage, 1);
+                        Interlocked.Exchange(ref lastSuccessTime, Environment.TickCount64);
+                        Interlocked.Exchange(ref isDeadlockPrompted, 0);
+                        report(plans.Count, Loc.T("读取建筑轮廓…"), "高程", "", true);
                         try
                         {
                             string loadError = "";
@@ -561,6 +568,10 @@ namespace AeroSceneryNG.Core
                             cache.ReleaseCpu();
                         }
                     }).ConfigureAwait(false);
+
+                    // 高程/建筑体块阶段结束：恢复常规阈值并重置计时，避免安装/打包阶段被误判。
+                    Interlocked.Exchange(ref buildingStage, 0);
+                    Interlocked.Exchange(ref lastSuccessTime, Environment.TickCount64);
 
                     elevationTiles = tiles.Count;
                     try { Directory.Delete(elevationCache, true); } catch { }
