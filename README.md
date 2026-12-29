@@ -1,6 +1,6 @@
 # AeroScenery NG - B0TTLE 分支
 
-**当前版本：PC 版 `B0TTLE-2.41` · Mobile 版 `B0TTLE-0.17`**
+**当前版本：PC 版 `B0TTLE-2.42` · Mobile 版 `B0TTLE-0.18`**
 
 **⚠️ 重要声明：**
 本项目是 [Serein949/AeroSceneryNG](https://github.com/Serein949/AeroSceneryNG) 的**第三方 Fork 分支**。本项目不是官方版本，主要由 KSSLP 维护，旨在优化中国大陆用户的网络环境和生成流程。

@@ -162,7 +162,7 @@ public class MainActivity : Activity
         title.SetPadding(Dp(10), 0, 0, 0);
         header.AddView(title);
 
-        var version = MakeText("B0TTLE-0.17", 10, muted);
+        var version = MakeText("B0TTLE-0.18", 10, muted);
         version.Background = (Round(card, 8));
         version.SetPadding(Dp(6), Dp(2), Dp(6), Dp(2));
         var vp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(8) };
