@@ -615,6 +615,20 @@
                             <TextBlock Text="{Binding TaskCurrentText}" FontSize="12" Foreground="{DynamicResource TextBrush}"
                                        TextWrapping="Wrap" Margin="0,3,0,16"/>
 
+                            <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,0,0,14"/>
+
+                            <Grid Margin="0,0,0,4">
+                                <TextBlock Text="{ui:Tr Key='资源占用'}" Style="{StaticResource SectionLabel}" Margin="0"/>
+                                <TextBlock Text="{Binding ResourceLevelText}" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Right"/>
+                            </Grid>
+                            <Slider Style="{StaticResource FlatSlider}" Minimum="0" Maximum="3" TickFrequency="1"
+                                    IsSnapToTickEnabled="True" Value="{Binding ResourceStep}"/>
+                            <TextBlock Text="{Binding ResourceDescription}" Style="{StaticResource Muted}" FontSize="10.5"
+                                       TextWrapping="Wrap" Margin="0,3,0,4"/>
+                            <TextBlock Text="{Binding ResourceDetailText}" Style="{StaticResource Muted}" FontSize="10"
+                                       TextWrapping="Wrap" Margin="0,0,0,14"/>
+
                             <Button Content="{ui:Tr Key='打开输出目录'}" Style="{StaticResource PrimaryButton}" Height="40"
                                     Command="{Binding OpenTaskOutputCommand}" Margin="0,0,0,8"/>
                             <Button Content="{ui:Tr Key='取消任务'}" Style="{StaticResource GhostButton}" Height="38"

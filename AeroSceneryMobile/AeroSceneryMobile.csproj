@@ -31,6 +31,7 @@
     <Compile Include="..\Core\MapSource.cs" Link="Core\MapSource.cs" />
     <Compile Include="..\Core\MapSources.cs" Link="Core\MapSources.cs" />
     <Compile Include="..\Core\MosaicComposer.cs" Link="Core\MosaicComposer.cs" />
+    <Compile Include="..\Core\ResourceUsageControl.cs" Link="Core\ResourceUsageControl.cs" />
     <Compile Include="..\Core\SceneryTarget.cs" Link="Core\SceneryTarget.cs" />
     <Compile Include="..\Core\TileMath.cs" Link="Core\TileMath.cs" />
     <Compile Include="..\Core\TileSelection.cs" Link="Core\TileSelection.cs" />

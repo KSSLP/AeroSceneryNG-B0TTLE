@@ -135,11 +135,14 @@ namespace AeroSceneryNG.Core
     /// </summary>
     public sealed class SceneryBuilder
     {
+        public const int DefaultDownloadThreads = 16;
         private readonly ImageryCache cache;
+        private readonly ResourceUsageControl usage;
 
-        public SceneryBuilder(ImageryCache cache)
+        public SceneryBuilder(ImageryCache cache, ResourceUsageControl usage = null)
         {
             this.cache = cache ?? throw new ArgumentNullException("cache");
+            this.usage = usage;
         }
 
         public static int RecommendedWorkers(int requested)
@@ -169,7 +172,8 @@ namespace AeroSceneryNG.Core
             if (plans.Count == 0) throw new InvalidOperationException(Loc.T("选择范围内没有可生成的区块。"));
             if (fsgImages != null) PruneStaleFsgImages(fsgImages);
 
-            int workers = RecommendedWorkers(job.WorkerThreads);
+            ResourceUsageControl control = usage ?? new ResourceUsageControl(job.DownloadThreads, job.WorkerThreads);
+            cache.AttachResourceUsage(control);
             int done = 0;
             int failed = 0;
             long written = 0;
@@ -189,10 +193,12 @@ namespace AeroSceneryNG.Core
                     if (!force && (now - lastReport).TotalMilliseconds < 120) return;
                     lastReport = now;
                 }
-                Report(progress, plans.Count == 0 ? 0 : (double)doneNow / plans.Count, plans.Count,
+                // 所有进度上报统一用 plans.Count 作分子：doneNow 由调用方传当前阶段的真实完成数，
+                // 阶段切换/阶段结束等尚未完成的节点一律传 0，这样进度条只会单调上升、不会跳变。
+                Report(progress, plans.Count == 0 ? 0 : (double)Math.Max(0, Math.Min(doneNow, plans.Count)) / plans.Count, plans.Count,
                     Interlocked.Read(ref written), failed, message, stage, tile,
                     cache.DownloadedBytes - downloadBase, cache.DownloadedTiles - downloadTileBase,
-                    watch.Elapsed.TotalSeconds, workers);
+                    watch.Elapsed.TotalSeconds, control.ConvertWorkers);
             };
 
             Action<string> noteError = message =>
@@ -209,7 +215,7 @@ namespace AeroSceneryNG.Core
             List<BuildingFootprint> mosaicBuildings = null;
             if (job.GenerateBuildings)
             {
-                report(plans.Count, Loc.T("读取建筑轮廓…"), "建筑", "", true);
+                report(0, Loc.T("读取建筑轮廓…"), "建筑", "", true);
                 try
                 {
                     string loadError = "";
@@ -236,16 +242,20 @@ namespace AeroSceneryNG.Core
                 }
             }
 
-            // 容量设为 10，防止下载太快把内存撑爆，强制下载端等一下压图端
-            var channel = Channel.CreateBounded<(TilePlan Plan, byte[] Mosaic, bool NeedFs4, bool NeedFsg)>(10);
+            // 队列上限由资源档位实时控制，防止下载太快把内存撑爆。
+            var channel = Channel.CreateUnbounded<(TilePlan Plan, byte[] Mosaic, bool NeedFs4, bool NeedFsg)>();
 
             int processDone = 0;
 
             // 用于检测卡死的计时器变量（Android 版：只汇报，不弹窗、不自动重启）。
             long lastSuccessTime = Environment.TickCount64;
             int isDeadlockPrompted = 0;
+            // 看门狗只在"下载+压图"阶段运行：进入补漏/高程/安装/打包后置为 false，避免误报。
+            bool watchdogActive = false;
 
-            // 30秒卡死监控后台任务（Android 安全版：无 WPF / MessageBox / MainViewModel 依赖）。
+            // 卡死监控后台任务：30 秒内没有任何压图/下载/打包进展才提示，且只在"下载+压图"阶段启用。
+            // 之所以出现误报：原实现只看压图计数，打包 TME / 复制目录等阶段长时间不更新计数器，
+            // 于是插件已打包完，进度却只有 34% 还弹了"请取消任务后重新生成"。
             var watchdogTask = Task.Run(async () =>
             {
                 while (!ct.IsCancellationRequested)
@@ -254,11 +264,11 @@ namespace AeroSceneryNG.Core
                     {
                         await Task.Delay(2000, ct); // 每 2 秒检查一次
 
-                        if (Environment.TickCount64 - Interlocked.Read(ref lastSuccessTime) > 30000)
+                        if (watchdogActive && Environment.TickCount64 - Interlocked.Read(ref lastSuccessTime) > 30000)
                         {
                             if (Interlocked.CompareExchange(ref isDeadlockPrompted, 1, 0) == 0)
                             {
-                                report(plans.Count, "检测到任务超过 30 秒无进展。请取消任务后重新生成（可断点续做）。",
+                                report(0, "检测到任务超过 30 秒无进展。请取消任务后重新生成（可断点续做）。",
                                     "转换", "", true);
                                 return; // 看门狗退出
                             }
@@ -274,61 +284,78 @@ namespace AeroSceneryNG.Core
                 }
             }, ct);
 
-            // 【消费者】压图线程组
-            int convertWorkers = Environment.ProcessorCount;
-            var convertTasks = Enumerable.Range(0, convertWorkers).Select(workerId => Task.Run(async () =>
+            // 【消费者】压图线程组：任务数固定为 CPU 上限，实际并行度由资源档位实时控制。
+            int maxConvertWorkers = Math.Max(1, control.MaxCpuWorkers);
+            var convertTasks = Enumerable.Range(0, maxConvertWorkers).Select(workerId => Task.Run(async () =>
             {
-                await foreach (var item in channel.Reader.ReadAllAsync(ct))
+                while (true)
                 {
+                    if (!await channel.Reader.WaitToReadAsync(ct).ConfigureAwait(false)) break;
+                    if (!channel.Reader.TryRead(out var item)) continue;
+                    bool cpu = false;
                     try
                     {
-                        // 先保存未处理原图（PNG，24 位 RGB），再做颜色校正/建筑，最后压图。
-                        if (job.SaveOriginalImages)
+                        await cache.WaitForCpuAsync(ct).ConfigureAwait(false);
+                        cpu = true;
+
+                        try
                         {
-                            SaveOriginalPng(item.Mosaic, job, item.Plan, ct);
-                        }
+                            // 先保存未处理原图（PNG，24 位 RGB），再做颜色校正/建筑，最后压图。
+                            if (job.SaveOriginalImages)
+                            {
+                                SaveOriginalPng(item.Mosaic, job, item.Plan, ct);
+                            }
 
-                        if (mosaicBuildings != null && mosaicBuildings.Count > 0 && job.GenerateBuildings)
+                            if (mosaicBuildings != null && mosaicBuildings.Count > 0 && job.GenerateBuildings)
+                            {
+                                MosaicBuildingPainter.Apply(item.Mosaic, item.Plan.Tile, mosaicBuildings);
+                            }
+
+                            ImageTuning.Apply(item.Mosaic, MosaicComposer.TileSize, MosaicComposer.TileSize, job.Tuning);
+
+                            if (item.NeedFs4)
+                            {
+                                Directory.CreateDirectory(Path.GetDirectoryName(item.Plan.Fs4Path));
+                                TtcWriter.WriteDxt1(item.Plan.Fs4Path, item.Mosaic, MosaicComposer.TileSize, MosaicComposer.TileSize,
+                                    item.Plan.Tile.Level, true, TtcCodec.Zlib);
+                                Interlocked.Add(ref written, new FileInfo(item.Plan.Fs4Path).Length);
+                            }
+
+                            if (item.NeedFsg)
+                            {
+                                Directory.CreateDirectory(Path.GetDirectoryName(item.Plan.FsgPath));
+                                TtcWriter.WriteEtc2(item.Plan.FsgPath, item.Mosaic, MosaicComposer.TileSize, MosaicComposer.TileSize,
+                                    item.Plan.Tile.Level, true, TtcCodec.Lzham);
+                                Interlocked.Add(ref written, new FileInfo(item.Plan.FsgPath).Length);
+                            }
+
+                            var local = item;
+                            local.Mosaic = null;
+
+                            int d = Interlocked.Increment(ref processDone);
+                            report(Math.Min(done + d, plans.Count), Loc.F("[压图完成] {0}", item.Plan.Tile.FileName), "转换", item.Plan.Tile.FileName, false);
+
+                            Interlocked.Exchange(ref lastSuccessTime, Environment.TickCount64);
+                            Interlocked.Exchange(ref isDeadlockPrompted, 0);
+                        }
+                        catch (Exception ex)
                         {
-                            MosaicBuildingPainter.Apply(item.Mosaic, item.Plan.Tile, mosaicBuildings);
+                            noteError(Loc.F("压图崩溃 {0}：{1}", item.Plan.Tile.FileName, ex.Message));
+                            int d = Interlocked.Increment(ref processDone);
+                            report(Math.Min(done + d, plans.Count), Loc.F("[压图崩溃] {0}", item.Plan.Tile.FileName), "转换", item.Plan.Tile.FileName, false);
+                            Interlocked.Exchange(ref lastSuccessTime, Environment.TickCount64);
                         }
-
-                        ImageTuning.Apply(item.Mosaic, MosaicComposer.TileSize, MosaicComposer.TileSize, job.Tuning);
-
-                        if (item.NeedFs4)
-                        {
-                            Directory.CreateDirectory(Path.GetDirectoryName(item.Plan.Fs4Path));
-                            TtcWriter.WriteDxt1(item.Plan.Fs4Path, item.Mosaic, MosaicComposer.TileSize, MosaicComposer.TileSize,
-                                item.Plan.Tile.Level, true, TtcCodec.Zlib);
-                            Interlocked.Add(ref written, new FileInfo(item.Plan.Fs4Path).Length);
-                        }
-
-                        if (item.NeedFsg)
-                        {
-                            Directory.CreateDirectory(Path.GetDirectoryName(item.Plan.FsgPath));
-                            TtcWriter.WriteEtc2(item.Plan.FsgPath, item.Mosaic, MosaicComposer.TileSize, MosaicComposer.TileSize,
-                                item.Plan.Tile.Level, true, TtcCodec.Lzham);
-                            Interlocked.Add(ref written, new FileInfo(item.Plan.FsgPath).Length);
-                        }
-
-                        var local = item;
-                        local.Mosaic = null;
-
-                        int d = Interlocked.Increment(ref processDone);
-                        report(done + d, Loc.F("[压图完成] {0}", item.Plan.Tile.FileName), "转换", item.Plan.Tile.FileName, false);
-
-                        Interlocked.Exchange(ref lastSuccessTime, Environment.TickCount64);
-                        Interlocked.Exchange(ref isDeadlockPrompted, 0);
                     }
-                    catch (Exception ex)
+                    finally
                     {
-                        noteError(Loc.F("压图崩溃 {0}：{1}", item.Plan.Tile.FileName, ex.Message));
-                        int d = Interlocked.Increment(ref processDone);
-                        report(done + d, Loc.F("[压图崩溃] {0}", item.Plan.Tile.FileName), "转换", item.Plan.Tile.FileName, false);
-                        Interlocked.Exchange(ref lastSuccessTime, Environment.TickCount64);
+                        if (cpu) cache.ReleaseCpu();
+                        control.ReleaseBuffer();
                     }
                 }
             })).ToArray();
+
+            // 下载+压图阶段开始，看门狗投入工作。
+            watchdogActive = true;
 
             // 【生产者】下载线程组
             var downloadOptions = new ParallelOptions
@@ -341,59 +368,77 @@ namespace AeroSceneryNG.Core
             {
                 await Parallel.ForEachAsync(plans, downloadOptions, async (plan, token) =>
                 {
-                    token.ThrowIfCancellationRequested();
-
-                    bool needFs4 = plan.Fs4Path != null && !(job.SkipExisting && IsComplete(plan.Fs4Path));
-                    bool needFsg = plan.FsgPath != null && !(job.SkipExisting && IsComplete(plan.FsgPath));
-
-                    if (!needFs4 && !needFsg)
+                    await control.WaitForPlanAsync(token).ConfigureAwait(false);
+                    try
                     {
-                        int d = Interlocked.Increment(ref done);
-                        report(d, Loc.F("跳过已完成 {0}", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, false);
-                        if (job.IsFixingMissing) missingPlans.Enqueue(plan);
-                        return;
-                    }
+                        token.ThrowIfCancellationRequested();
 
-                    report(Volatile.Read(ref done), Loc.F("下载 {0}", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, true);
+                        bool needFs4 = plan.Fs4Path != null && !(job.SkipExisting && IsComplete(plan.Fs4Path));
+                        bool needFsg = plan.FsgPath != null && !(job.SkipExisting && IsComplete(plan.FsgPath));
 
-                    byte[] mosaic = null;
-                    MapSource currentSource = job.Source;
-                    int maxAttempts = 2;
+                        if (!needFs4 && !needFsg)
+                        {
+                            int d = Interlocked.Increment(ref done);
+                            report(d, Loc.F("跳过已完成 {0}", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, false);
+                            if (job.IsFixingMissing) missingPlans.Enqueue(plan);
+                            return;
+                        }
 
-                    for (int attempt = 1; attempt <= maxAttempts; attempt++)
-                    {
+                        report(Volatile.Read(ref done), Loc.F("下载 {0}", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, true);
+
+                        byte[] mosaic = null;
+                        MapSource currentSource = job.Source;
+                        int maxAttempts = 2;
+
+                        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+                        {
+                            try
+                            {
+                                mosaic = await MosaicComposer.ComposeAsync(cache, currentSource, plan.Tile, plan.Zoom, token)
+                                    .ConfigureAwait(false);
+                                break;
+                            }
+                            catch (Exception) when (attempt < maxAttempts && !token.IsCancellationRequested)
+                            {
+                                string oldId = currentSource.Id;
+                                if (oldId.StartsWith("esri"))
+                                    currentSource = MapSources.Get("bing");
+                                else
+                                    currentSource = MapSources.Get("esri");
+
+                                report(Volatile.Read(ref done), Loc.F("图源 {0} 失败，无缝切换至 {1} 重试...", oldId, currentSource.Id),
+                                    "下载并转换", plan.Tile.FileName, true);
+                                await Task.Delay(500, token);
+                            }
+                        }
+
+                        if (mosaic == null)
+                        {
+                            noteError(Loc.F("失败 {0}：所有图源均下载失败", plan.Tile.FileName));
+                            int d = Interlocked.Increment(ref done);
+                            report(d, Loc.F("失败 {0}：所有图源均下载失败", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, false);
+                            if (job.AutoFixMissing && !token.IsCancellationRequested) missingPlans.Enqueue(plan);
+                            return;
+                        }
+
+                        await control.WaitForBufferAsync(token).ConfigureAwait(false);
+                        bool queued = false;
                         try
                         {
-                            mosaic = await MosaicComposer.ComposeAsync(cache, currentSource, plan.Tile, plan.Zoom, token)
-                                .ConfigureAwait(false);
-                            break;
+                            await channel.Writer.WriteAsync((plan, mosaic, needFs4, needFsg), token).ConfigureAwait(false);
+                            queued = true;
                         }
-                        catch (Exception) when (attempt < maxAttempts && !token.IsCancellationRequested)
+                        finally
                         {
-                            string oldId = currentSource.Id;
-                            if (oldId.StartsWith("esri"))
-                                currentSource = MapSources.Get("bing");
-                            else
-                                currentSource = MapSources.Get("esri");
-
-                            report(Volatile.Read(ref done), Loc.F("图源 {0} 失败，无缝切换至 {1} 重试...", oldId, currentSource.Id),
-                                "下载并转换", plan.Tile.FileName, true);
-                            await Task.Delay(500, token);
+                            if (!queued) control.ReleaseBuffer();
                         }
+                        int d2 = Interlocked.Increment(ref done);
+                        report(d2, Loc.F("[已下完，成功入队] {0}", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, false);
                     }
-
-                    if (mosaic == null)
+                    finally
                     {
-                        noteError(Loc.F("失败 {0}：所有图源均下载失败", plan.Tile.FileName));
-                        int d = Interlocked.Increment(ref done);
-                        report(d, Loc.F("失败 {0}：所有图源均下载失败", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, false);
-                        if (job.AutoFixMissing && !token.IsCancellationRequested) missingPlans.Enqueue(plan);
-                        return;
+                        control.ReleasePlan();
                     }
-
-                    await channel.Writer.WriteAsync((plan, mosaic, needFs4, needFsg), token);
-                    int d2 = Interlocked.Increment(ref done);
-                    report(d2, Loc.F("[已下完，成功入队] {0}", plan.Tile.FileName), "下载并转换", plan.Tile.FileName, false);
                 }).ConfigureAwait(false);
             }
             finally
@@ -403,9 +448,13 @@ namespace AeroSceneryNG.Core
 
             await Task.WhenAll(convertTasks);
 
+            // 下载与压图已结束，后续是补漏/高程/安装/打包阶段，看门狗不再判定为卡死。
+            watchdogActive = false;
+            Interlocked.Exchange(ref lastSuccessTime, Environment.TickCount64);
+
             if (job.AutoFixMissing && !job.IsFixingMissing && missingPlans.Count > 0)
             {
-                report(plans.Count, Loc.F("发现 {0} 个缺失/失败瓦片，开始自动补漏...", missingPlans.Count), "补漏", "", true);
+                report(0, Loc.F("发现 {0} 个缺失/失败瓦片，开始自动补漏...", missingPlans.Count), "补漏", "", true);
 
                 var missingCells = missingPlans.Select(p => TileSelection.CellAt(
                     (p.Tile.North + p.Tile.South) / 2,
@@ -471,7 +520,7 @@ namespace AeroSceneryNG.Core
                     List<BuildingFootprint> buildings = null;
                     if (job.GenerateBuildings)
                     {
-                        report(plans.Count, Loc.T("读取建筑轮廓…"), "高程", "", true);
+                        report(0, Loc.T("读取建筑轮廓…"), "高程", "", true);
                         try
                         {
                             string loadError = "";
@@ -507,7 +556,7 @@ namespace AeroSceneryNG.Core
                     }
 
                     int elevationDone = 0;
-                    report(plans.Count, Loc.F("生成地形高程 L{0}：0 / {1}…", elevationLevel, tiles.Count), "高程", "", true);
+                    report(0, Loc.F("生成地形高程 L{0}：0 / {1}…", elevationLevel, tiles.Count), "高程", "", true);
 
                     await Parallel.ForEachAsync(tiles, new ParallelOptions
                     {
@@ -517,6 +566,7 @@ namespace AeroSceneryNG.Core
                     {
                         string fileName = Afs2Grid.TileName(elevationLevel, tile.GridX, tile.GridY).Replace("map_", "maph_") + ".tth";
                         string path = Path.Combine(elevationDirectory, fileName);
+                        await cache.WaitForCpuAsync(token).ConfigureAwait(false);
                         try
                         {
                             if (!(job.SkipExisting && IsComplete(path)))
@@ -533,13 +583,17 @@ namespace AeroSceneryNG.Core
                                 TthWriter.Write(path, elevationLevel, samples, TthWriter.GridSize, TthWriter.GridSize);
                             }
                             int d = Interlocked.Increment(ref elevationDone);
-                            report(plans.Count, Loc.F("高程 {0} / {1}：{2}", d, tiles.Count, fileName), "高程", fileName, true);
+                            report(0, Loc.F("高程 {0} / {1}：{2}", d, tiles.Count, fileName), "高程", fileName, true);
                         }
                         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                         catch (Exception ex)
                         {
                             noteError(Loc.F("高程 {0}：{1}", fileName, ex.Message));
                             Interlocked.Increment(ref elevationDone);
+                        }
+                        finally
+                        {
+                            cache.ReleaseCpu();
                         }
                     }).ConfigureAwait(false);
 
@@ -551,7 +605,7 @@ namespace AeroSceneryNG.Core
                         string sceneryRoot = Path.GetDirectoryName(job.SceneryDirectory);
                         if (!string.IsNullOrWhiteSpace(sceneryRoot))
                         {
-                            report(plans.Count, Loc.T("安装高程到 Aerofly FS 4…"), "安装", "", true);
+                            report(0, Loc.T("安装高程到 Aerofly FS 4…"), "安装", "", true);
                             CopyTree(elevationDirectory, Path.Combine(sceneryRoot, "elevation"));
                         }
                     }
@@ -574,7 +628,7 @@ namespace AeroSceneryNG.Core
                 WriteManifest(Path.Combine(output, "fs4", "scenery", "aeroscenery.json"), job, plans, "fs4");
                 if (job.InstallIntoScenery && !string.IsNullOrWhiteSpace(job.SceneryDirectory))
                 {
-                    report(plans.Count, Loc.T("安装到 Aerofly FS 4…"), "安装", "", true);
+                    report(0, Loc.T("安装到 Aerofly FS 4…"), "安装", "", true);
                     Directory.CreateDirectory(job.SceneryDirectory);
                     CopyTree(fs4Images, job.SceneryDirectory);
                 }
@@ -586,7 +640,7 @@ namespace AeroSceneryNG.Core
 
                 if (job.PackageTme)
                 {
-                    report(plans.Count, Loc.T("打包 FSG TME…"), "打包", "", true);
+                    report(0, Loc.T("打包 FSG TME…"), "打包", "", true);
                     string tme = Path.Combine(output, "dlc_scenery_" + name + ".tme");
                     try
                     {

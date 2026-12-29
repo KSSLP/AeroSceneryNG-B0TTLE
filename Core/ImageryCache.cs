@@ -42,17 +42,18 @@ namespace AeroSceneryNG.Core
         private static readonly HttpClient Http = CreateHttpClient();
 
         private readonly string rootDirectory;
-        private readonly SemaphoreSlim downloadSlots;
         private readonly object sync = new object();
+        private readonly DynamicGate downloadGate;
+        private readonly DynamicGate decodeGate;
         private readonly ConcurrentDictionary<string, Task<byte[]>> inFlight =
             new ConcurrentDictionary<string, Task<byte[]>>(StringComparer.Ordinal);
         private readonly Dictionary<string, LinkedListNode<MemoryEntry>> memory =
             new Dictionary<string, LinkedListNode<MemoryEntry>>(StringComparer.Ordinal);
         private readonly LinkedList<MemoryEntry> memoryLru = new LinkedList<MemoryEntry>();
 
-        private const int MemoryEntries = 512;
+        private int memoryEntriesLimit = 512;
         private long memoryBytes;
-        private const long MemoryByteLimit = 96L * 1024 * 1024;
+        private long memoryByteLimit = 96L * 1024 * 1024;
 
         private long downloadedBytes;
         private int downloadedTiles;
@@ -66,8 +67,84 @@ namespace AeroSceneryNG.Core
         public ImageryCache(string rootDirectory, int downloadThreads)
         {
             this.rootDirectory = EnsureWritable(rootDirectory ?? DefaultCacheDirectory);
-            downloadSlots = new SemaphoreSlim(Math.Clamp(downloadThreads, 1, 256), 256);
+            downloadGate = new DynamicGate(Math.Clamp(downloadThreads > 0 ? downloadThreads : 16, 1, 256));
+            decodeGate = new DynamicGate(Math.Max(1, Environment.ProcessorCount));
         }
+
+        // 由 SceneryBuilder 设置资源上限；保留 setter 兼容既有无资源限制的调用方。
+        public int ActiveDownloads
+        {
+            get { return downloadGate.Limit; }
+            set { downloadGate.SetLimit(value); }
+        }
+
+        public int ActiveCpuWorkers
+        {
+            get { return decodeGate.Limit; }
+            set { decodeGate.SetLimit(value); }
+        }
+
+        public int CurrentCpuWorkers
+        {
+            get { return decodeGate.Limit; }
+        }
+
+        public int ActiveDecodeCount => decodeGate.Active;
+
+        private ResourceUsageControl usage;
+
+        public void AttachResourceUsage(ResourceUsageControl control)
+        {
+            if (ReferenceEquals(usage, control))
+            {
+                ApplyUsageLimits();
+                return;
+            }
+            if (usage != null) usage.Changed -= OnUsageChanged;
+            usage = control;
+            if (usage != null) usage.Changed += OnUsageChanged;
+            ApplyUsageLimits();
+        }
+
+        private void OnUsageChanged()
+        {
+            try { ApplyUsageLimits(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        private void ApplyUsageLimits()
+        {
+            ResourceUsageControl control = usage;
+            if (control == null) return;
+            downloadGate.SetLimit(control.DownloadWorkers);
+            decodeGate.SetLimit(control.CpuWorkers);
+            lock (sync)
+            {
+                memoryEntriesLimit = control.MemoryEntries;
+                memoryByteLimit = control.MemoryByteLimit;
+                TrimMemoryLocked();
+            }
+        }
+
+        private void TrimMemoryLocked()
+        {
+            while (memory.Count > memoryEntriesLimit || memoryBytes > memoryByteLimit)
+            {
+                LinkedListNode<MemoryEntry> last = memoryLru.Last;
+                if (last == null) break;
+                memoryLru.RemoveLast();
+                memory.Remove(last.Value.Key);
+                memoryBytes -= last.Value.Tile.Pixels.Length;
+            }
+        }
+
+        public Task WaitForDownloadAsync(CancellationToken ct) => downloadGate.WaitAsync(ct);
+        public Task WaitForDecodeAsync(CancellationToken ct) => decodeGate.WaitAsync(ct);
+        /// <summary>解码、采样、压图共用的 CPU 并发门槛。</summary>
+        public Task WaitForCpuAsync(CancellationToken ct) => decodeGate.WaitAsync(ct);
+        public void ReleaseDownload() => downloadGate.Release();
+        public void ReleaseDecode() => decodeGate.Release();
+        public void ReleaseCpu() => decodeGate.Release();
 
         /// <summary>
         /// Verifies that the cache root can actually be written. Some sandboxed or locked-down
@@ -151,9 +228,17 @@ namespace AeroSceneryNG.Core
             if (cached != null) return cached;
 
             byte[] bytes = await GetTileBytesAsync(source, zoom, x, y, ct).ConfigureAwait(false);
-            RgbaTile tile = Decode(bytes, source.FileExtension);
-            if (tile != null) PutMemory(key, tile);
-            return tile;
+            await WaitForDecodeAsync(ct).ConfigureAwait(false);
+            try
+            {
+                RgbaTile tile = Decode(bytes, source.FileExtension);
+                if (tile != null) PutMemory(key, tile);
+                return tile;
+            }
+            finally
+            {
+                ReleaseDecode();
+            }
         }
 
         /// <summary>Downloads one tile with resume support and returns the encoded bytes.</summary>
@@ -182,7 +267,7 @@ namespace AeroSceneryNG.Core
                 for (int attempt = 0; attempt < 3; attempt++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    await downloadSlots.WaitAsync(ct).ConfigureAwait(false);
+                    await WaitForDownloadAsync(ct).ConfigureAwait(false);
                     try
                     {
                         cached = TryReadCached(path);
@@ -215,7 +300,7 @@ namespace AeroSceneryNG.Core
                     }
                     finally
                     {
-                        downloadSlots.Release();
+                        ReleaseDownload();
                     }
 
                     if (attempt < 2)
@@ -320,7 +405,9 @@ namespace AeroSceneryNG.Core
                                 byte[] buffer = new byte[64 * 1024];
                                 int n;
                                 while ((n = await body.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                                {
                                     ms.Write(buffer, 0, n);
+                                }
                             }
                         }
                         catch
@@ -403,15 +490,7 @@ namespace AeroSceneryNG.Core
                 memoryLru.AddFirst(node);
                 memory[key] = node;
                 memoryBytes += tile.Pixels.Length;
-
-                while (memory.Count > MemoryEntries || memoryBytes > MemoryByteLimit)
-                {
-                    LinkedListNode<MemoryEntry> last = memoryLru.Last;
-                    if (last == null) break;
-                    memoryLru.RemoveLast();
-                    memory.Remove(last.Value.Key);
-                    memoryBytes -= last.Value.Tile.Pixels.Length;
-                }
+                TrimMemoryLocked();
             }
         }
 
@@ -525,8 +604,10 @@ namespace AeroSceneryNG.Core
 
         public void Dispose()
         {
+            ResourceUsageControl control = usage;
+            if (control != null) control.Changed -= OnUsageChanged;
+            usage = null;
             ClearMemory();
-            downloadSlots.Dispose();
         }
 
         private sealed class MemoryEntry

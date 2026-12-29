@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -73,7 +74,8 @@ namespace AeroSceneryNG.Core
             double spanX = x1 - x0;
             double lonStep = (east - west) / TileSize;
 
-            Parallel.For(0, TileSize, new ParallelOptions { CancellationToken = ct }, dy =>
+            // 采样与解码/压图共用同一个 CPU 并发门槛，避免降档只减少下载。
+            Action<int> sampleRow = dy =>
             {
                 // Row 0 is the northern edge; AFS grid Y grows southwards.
                 double gy = tile.GridY + 1.0 - (dy + 0.5) / TileSize;
@@ -116,7 +118,27 @@ namespace AeroSceneryNG.Core
                         SampleBilinear(lastTile, u, lastV, dest, rowBase + dx * 4);
                     }
                 }
-            });
+            };
+
+            int nextRow = -1;
+            int sampleWorkers = Math.Max(1, cache.CurrentCpuWorkers);
+            var sampleTasks = new Task[sampleWorkers];
+            for (int w = 0; w < sampleWorkers; w++)
+            {
+                sampleTasks[w] = Task.Run(async () =>
+                {
+                    while (true)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        int dy = Interlocked.Increment(ref nextRow);
+                        if (dy >= TileSize) break;
+                        await cache.WaitForCpuAsync(ct).ConfigureAwait(false);
+                        try { sampleRow(dy); }
+                        finally { cache.ReleaseCpu(); }
+                    }
+                });
+            }
+            await Task.WhenAll(sampleTasks).ConfigureAwait(false);
 
             return dest;
         }

@@ -116,6 +116,7 @@ namespace AeroSceneryNG.UI
         private readonly AppSettings settings;
         private ImageryCache cache;
         private SceneryBuilder builder;
+        private readonly ResourceUsageControl resourceUsage;
         private CancellationTokenSource cancellation;
 
         private MapSource selectedSource;
@@ -193,7 +194,9 @@ namespace AeroSceneryNG.UI
             saveOriginalImages = settings.SaveOriginalImages;
             originalImagesDirectory = settings.OriginalImagesDirectory;
             cache = new ImageryCache(CacheRoot(), settings.DownloadThreads);
-            builder = new SceneryBuilder(cache);
+            resourceUsage = new ResourceUsageControl(settings.DownloadThreads, settings.WorkerThreads);
+            cache.AttachResourceUsage(resourceUsage);
+            builder = new SceneryBuilder(cache, resourceUsage);
 
             Sources = new ObservableCollection<MapSource>(MapSources.All);
             TaskLogs = new ObservableCollection<string>();
@@ -702,6 +705,45 @@ namespace AeroSceneryNG.UI
         public string DownloadThreadsText
         {
             get { return Loc.F("{0} 线程", downloadThreads); }
+        }
+
+        public int ResourceStep
+        {
+            get { return resourceUsage.Step; }
+            set
+            {
+                int clamped = ResourceUsageControl.ClampStep(value);
+                if (resourceUsage.Step == clamped) return;
+                resourceUsage.SetStep(clamped);
+                NotifyResourceUsageChanged();
+            }
+        }
+
+        public string ResourceLevelText
+        {
+            get { return ResourceUsageControl.Label(resourceUsage.Step); }
+        }
+
+        public string ResourceDescription
+        {
+            get { return ResourceUsageControl.Description(resourceUsage.Step); }
+        }
+
+        public string ResourceDetailText
+        {
+            get
+            {
+                return Loc.F("下载 {0} · 压图 {1} · 采样 {2}",
+                    resourceUsage.DownloadWorkers, resourceUsage.ConvertWorkers, resourceUsage.CpuWorkers);
+            }
+        }
+
+        private void NotifyResourceUsageChanged()
+        {
+            OnPropertyChanged("ResourceStep");
+            OnPropertyChanged("ResourceLevelText");
+            OnPropertyChanged("ResourceDescription");
+            OnPropertyChanged("ResourceDetailText");
         }
 
         public bool SkipExisting
@@ -1579,10 +1621,13 @@ namespace AeroSceneryNG.UI
         private void RecreateCache()
         {
             ImageryCache old = cache;
+            resourceUsage.Configure(downloadThreads, settings.WorkerThreads);
             cache = new ImageryCache(CacheRoot(), downloadThreads);
-            builder = new SceneryBuilder(cache);
+            cache.AttachResourceUsage(resourceUsage);
+            builder = new SceneryBuilder(cache, resourceUsage);
             try { old.Dispose(); } catch { }
             OnPropertyChanged("CachePathText");
+            NotifyResourceUsageChanged();
             RefreshCacheSize();
         }
 

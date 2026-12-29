@@ -33,6 +33,10 @@ public class MainActivity : Activity
     private readonly Color accentDark = Color.ParseColor("#06121C");
 
     private ImageryCache cache;
+    private ResourceUsageControl resourceUsage;
+    private SeekBar resourceBar;
+    private TextView resourceValueText;
+    private TextView resourceDescText;
     private MapView map;
     private TextView selectionText;
     private TextView statusText;
@@ -98,6 +102,8 @@ public class MainActivity : Activity
 
         string cacheRoot = IOPath.Combine(FilesDir.AbsolutePath, "tilecache");
         cache = new ImageryCache(cacheRoot, 32);
+        resourceUsage = new ResourceUsageControl(32, 0);
+        cache.AttachResourceUsage(resourceUsage);
         // 全部图源（含需要密钥的天地图 / Mapbox），密钥在设置里填。
         sources = MapSources.All.ToList();
         source = sources.FirstOrDefault(s => s.Id == "esri") ?? sources[0];
@@ -135,6 +141,7 @@ public class MainActivity : Activity
         UpdateLevelsEnabled();
         UpdateSourceButtonText();
         UpdateZoomButtonText();
+        UpdateResourceTexts();
     }
 
     private View BuildHeader()
@@ -301,6 +308,27 @@ public class MainActivity : Activity
         detailRow.AddView(zipHint, zhp);
         panelLayout.AddView(detailRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(2) });
 
+        // ---- 资源占用滑块（运行中可实时调低，腾出设备资源做别的事）----
+        var resourceRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        resourceRow.SetGravity(GravityFlags.CenterVertical);
+        resourceRow.AddView(MakeText("资源", 11, muted), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+        resourceBar = new SeekBar(this) { Max = ResourceUsageControl.Steps, Progress = resourceUsage.Step };
+        resourceBar.ProgressTintList = Android.Content.Res.ColorStateList.ValueOf(accent);
+        resourceBar.ProgressChanged += (s, e) =>
+        {
+            if (!e.FromUser) return;
+            resourceUsage.SetStep(e.Progress);
+            UpdateResourceTexts();
+            statusText.Text = "资源占用：" + ResourceUsageControl.Label(e.Progress);
+        };
+        resourceRow.AddView(resourceBar, new LinearLayout.LayoutParams(0, Dp(34), 1f) { LeftMargin = Dp(6), RightMargin = Dp(4) });
+        resourceValueText = MakeText("", 11, accent);
+        resourceValueText.Gravity = GravityFlags.CenterVertical | GravityFlags.Right;
+        resourceRow.AddView(resourceValueText, new LinearLayout.LayoutParams(Dp(64), ViewGroup.LayoutParams.WrapContent));
+        panelLayout.AddView(resourceRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(2) });
+        resourceDescText = MakeText("", 10, muted);
+        panelLayout.AddView(resourceDescText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
         progress = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyleHorizontal) { Max = 1000, Progress = 0 };
         progress.ProgressTintList = Android.Content.Res.ColorStateList.ValueOf(accent);
         panelLayout.AddView(progress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(4)));
@@ -337,6 +365,13 @@ public class MainActivity : Activity
     private void UpdateSourceButtonText() => sourceButton.Text = source.Name + (source.RequiresKey ? " ⚠" : "");
 
     private void UpdateZoomButtonText() => zoomButton.Text = ImageZoomText();
+
+    private void UpdateResourceTexts()
+    {
+        if (resourceUsage == null || resourceValueText == null || resourceDescText == null) return;
+        resourceValueText.Text = ResourceUsageControl.Label(resourceUsage.Step);
+        resourceDescText.Text = ResourceUsageControl.Description(resourceUsage.Step);
+    }
 
     private void CycleSource()
     {
@@ -749,7 +784,7 @@ public class MainActivity : Activity
 
         try
         {
-            var builder = new SceneryBuilder(cache);
+            var builder = new SceneryBuilder(cache, resourceUsage);
             lastSummary = await builder.RunAsync(job, reporter, cts.Token);
             // 与 PC 一致：生成结束后按上限自动清理最旧瓦片。
             if (cacheLimitMb > 0)
