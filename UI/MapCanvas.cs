@@ -17,6 +17,13 @@ using AeroSceneryNG.Core;
 
 namespace AeroSceneryNG.UI
 {
+    /// <summary>How left-button drags on the map select the area to generate.</summary>
+    public enum MapSelectionMode
+    {
+        Grid,
+        Freehand
+    }
+
     /// <summary>
     /// A self-contained, asynchronous Web-Mercator (EPSG:3857) tile map control for WPF.
     /// <para>
@@ -67,6 +74,9 @@ namespace AeroSceneryNG.UI
         private static readonly Brush StatusBackgroundBrush = CreateFrozenBrush(0xC80E1116);
         private static readonly Brush StatusForegroundBrush = CreateFrozenBrush(0xFFD5DEE8);
         private static readonly Pen SelectionBorderPen = CreateFrozenPen(0xFF38BDF8, 1.5);
+        private static readonly Brush FreehandFillBrush = CreateFrozenBrush(0x3038BDF8);
+        private static readonly Brush FreehandSelectionFillBrush = CreateFrozenBrush(0x1838BDF8);
+        private static readonly Pen FreehandBorderPen = CreateFrozenPen(0xFF38BDF8, 2.0);
         private static readonly Pen GridPen = CreateFrozenPen(0x30FFFFFF, 0.75);
         private static readonly Brush CompletedFillBrush = CreateFrozenBrush(0x1422C55E);
         private static readonly Pen CompletedBorderPen = CreateFrozenPen(0x9A22C55E, 1.0);
@@ -110,6 +120,10 @@ namespace AeroSceneryNG.UI
         private GeoRect _selection = GeoRect.Empty;
         private readonly List<GeoRect> _selectionCells = new List<GeoRect>();
         private readonly List<GeoRect> _completedCells = new List<GeoRect>();
+        private readonly List<(double Lat, double Lon)> _selectionPolygon = new List<(double Lat, double Lon)>();
+        private readonly List<(double Lat, double Lon)> _freehandPoints = new List<(double Lat, double Lon)>();
+        private Point _lastFreehandPoint;
+        private MapSelectionMode _selectionMode = MapSelectionMode.Grid;
         private bool _enableSelection = true;
         private int _gridLevel = 12;
         private bool _showGrid = true;
@@ -244,6 +258,7 @@ namespace AeroSceneryNG.UI
 
             ReleaseMouseCaptureIfNeeded();
             _dragMode = DragMode.None;
+            _freehandPoints.Clear();
 
             // Cancel downloads that are still running and forget the queue; the generation
             // counter makes sure any late results are discarded.
@@ -498,6 +513,45 @@ namespace AeroSceneryNG.UI
             }
         }
 
+        /// <summary>Left-drag behaviour: box selection (with click-to-toggle cells) or freehand lasso.</summary>
+        public MapSelectionMode SelectionMode
+        {
+            get { return _selectionMode; }
+            set
+            {
+                if (_selectionMode == value) return;
+                _selectionMode = value;
+                if (_dragMode == DragMode.Freehand || _dragMode == DragMode.SelectFromLeft || _dragMode == DragMode.SelectFromRight)
+                {
+                    _dragMode = DragMode.None;
+                    _freehandPoints.Clear();
+                    ReleaseMouseCaptureIfNeeded();
+                }
+
+                Cursor = _enableSelection && _selectionMode == MapSelectionMode.Freehand ? Cursors.Cross : Cursors.Arrow;
+                InvalidateVisual();
+            }
+        }
+
+        /// <summary>Stores the geographic outline of a freehand selection for drawing.</summary>
+        public void SetSelectionPolygon(IEnumerable<(double Lat, double Lon)> points)
+        {
+            _selectionPolygon.Clear();
+            if (points != null)
+            {
+                foreach ((double lat, double lon) in points)
+                {
+                    if (double.IsNaN(lat) || double.IsNaN(lon)) continue;
+                    _selectionPolygon.Add((lat, lon));
+                }
+            }
+
+            InvalidateVisual();
+        }
+
+        /// <summary>Raised once when a freehand lasso is released with a usable polygon.</summary>
+        public event Action<IReadOnlyList<(double Lat, double Lon)>> FreehandSelectionCommitted;
+
         /// <summary>Raised when the user clicks the map without dragging (lat, lon).</summary>
         public event Action<double, double> GeoClicked;
 
@@ -551,6 +605,9 @@ namespace AeroSceneryNG.UI
         public void ClearSelection()
         {
             _selectionCells.Clear();
+            _selectionPolygon.Clear();
+            _freehandPoints.Clear();
+            InvalidateVisual();
             SetSelection(GeoRect.Empty, true);
         }
 
@@ -909,6 +966,7 @@ namespace AeroSceneryNG.UI
 
             DrawGrid(dc, size);
             DrawSelection(dc, size);
+            DrawFreehandPreview(dc, size);
             DrawStatus(dc, size);
 
             if (_anyTileFading)
@@ -1252,6 +1310,12 @@ namespace AeroSceneryNG.UI
                 dc.DrawRectangle(null, SelectionBorderPen, rect);
             }
 
+            if (_selectionPolygon.Count >= 2)
+            {
+                DrawGeoPolygon(dc, _selectionPolygon, FreehandSelectionFillBrush, FreehandBorderPen,
+                    _selectionPolygon.Count >= 3);
+            }
+
             Point labelNw = GeoToScreen(_selection.North, _selection.West);
             Point labelSe = GeoToScreen(_selection.South, _selection.East);
             Rect labelRect = new Rect(
@@ -1355,6 +1419,40 @@ namespace AeroSceneryNG.UI
                 StatusForegroundBrush,
                 _pixelsPerDip);
             return _statusFormatted;
+        }
+
+        private void DrawFreehandPreview(DrawingContext dc, Size size)
+        {
+            if (_freehandPoints.Count < 2)
+            {
+                return;
+            }
+
+            bool closed = _freehandPoints.Count >= 3;
+            DrawGeoPolygon(dc, _freehandPoints, closed ? FreehandFillBrush : null, FreehandBorderPen, closed);
+        }
+
+        private void DrawGeoPolygon(DrawingContext dc, IReadOnlyList<(double Lat, double Lon)> points,
+            Brush fill, Pen border, bool closed)
+        {
+            if (points == null || points.Count < 2)
+            {
+                return;
+            }
+
+            var geometry = new StreamGeometry { FillRule = FillRule.EvenOdd };
+            using (StreamGeometryContext ctx = geometry.Open())
+            {
+                Point start = GeoToScreen(points[0].Lat, points[0].Lon);
+                ctx.BeginFigure(start, fill != null && closed, closed);
+                for (int i = 1; i < points.Count; i++)
+                {
+                    ctx.LineTo(GeoToScreen(points[i].Lat, points[i].Lon), true, false);
+                }
+            }
+
+            geometry.Freeze();
+            dc.DrawGeometry(fill, border, geometry);
         }
 
         private FormattedText GetSelectionLabel()
@@ -2133,7 +2231,8 @@ namespace AeroSceneryNG.UI
             None,
             Pan,
             SelectFromLeft,
-            SelectFromRight
+            SelectFromRight,
+            Freehand
         }
 
         /// <inheritdoc />
@@ -2165,6 +2264,19 @@ namespace AeroSceneryNG.UI
                         UpdateSelectionDrag(position);
                     }
                     break;
+                case DragMode.Freehand:
+                    if (!_leftDragMoved &&
+                        (Math.Abs(position.X - _leftDownPoint.X) > 4.0 ||
+                         Math.Abs(position.Y - _leftDownPoint.Y) > 4.0))
+                    {
+                        _leftDragMoved = true;
+                    }
+
+                    if (_leftDragMoved)
+                    {
+                        UpdateFreehandDrag(position);
+                    }
+                    break;
             }
         }
 
@@ -2191,7 +2303,16 @@ namespace AeroSceneryNG.UI
             _leftDownPoint = point;
             _leftDragMoved = false;
 
-            if (_enableSelection)
+            if (_enableSelection && _selectionMode == MapSelectionMode.Freehand)
+            {
+                _dragMode = DragMode.Freehand;
+                _freehandPoints.Clear();
+                ScreenToGeo(point, out double lat, out double lon);
+                _freehandPoints.Add((lat, lon));
+                _lastFreehandPoint = point;
+                Cursor = Cursors.Cross;
+            }
+            else if (_enableSelection)
             {
                 _dragMode = DragMode.SelectFromLeft;
                 ScreenToGeo(point, out _selectionAnchorLat, out _selectionAnchorLon);
@@ -2232,6 +2353,12 @@ namespace AeroSceneryNG.UI
                     if (handler != null) handler(lat, lon);
                 }
 
+                ReleaseMouseCaptureIfNeeded();
+                e.Handled = true;
+            }
+            else if (_dragMode == DragMode.Freehand)
+            {
+                EndFreehand(e.GetPosition(this));
                 ReleaseMouseCaptureIfNeeded();
                 e.Handled = true;
             }
@@ -2304,6 +2431,13 @@ namespace AeroSceneryNG.UI
                     Cursor = Cursors.Arrow;
                 }
             }
+            else if (_dragMode == DragMode.Freehand)
+            {
+                _dragMode = DragMode.None;
+                _freehandPoints.Clear();
+                Cursor = Cursors.Arrow;
+                InvalidateVisual();
+            }
         }
 
         private void UpdateCursorPosition(Point position)
@@ -2330,6 +2464,7 @@ namespace AeroSceneryNG.UI
         {
             StopAnimations();
 
+            _freehandPoints.Clear();
             _dragMode = DragMode.Pan;
             _dragStartPoint = point;
             _dragLastPoint = point;
@@ -2442,6 +2577,63 @@ namespace AeroSceneryNG.UI
             SetSelection(rect, false);
         }
 
+        private void UpdateFreehandDrag(Point point)
+        {
+            double dx = point.X - _lastFreehandPoint.X;
+            double dy = point.Y - _lastFreehandPoint.Y;
+            if (dx * dx + dy * dy < 6.25)
+            {
+                return;
+            }
+
+            ScreenToGeo(point, out double lat, out double lon);
+            _freehandPoints.Add((lat, lon));
+            _lastFreehandPoint = point;
+            InvalidateVisual();
+        }
+
+        private void EndFreehand(Point releasePoint)
+        {
+            _dragMode = DragMode.None;
+            Cursor = Cursors.Cross;
+
+            if (_leftDragMoved)
+            {
+                UpdateFreehandDrag(releasePoint);
+                List<(double Lat, double Lon)> polygon = null;
+                if (_freehandPoints.Count >= 3 && FreehandAreaPixels(_freehandPoints) >= 16.0)
+                {
+                    polygon = new List<(double Lat, double Lon)>(_freehandPoints);
+                }
+
+                _freehandPoints.Clear();
+                InvalidateVisual();
+
+                Action<IReadOnlyList<(double Lat, double Lon)>> handler = FreehandSelectionCommitted;
+                if (polygon != null && handler != null)
+                {
+                    handler(polygon);
+                }
+            }
+            else
+            {
+                _freehandPoints.Clear();
+                InvalidateVisual();
+            }
+        }
+
+        private double FreehandAreaPixels(IReadOnlyList<(double Lat, double Lon)> points)
+        {
+            double area = 0.0;
+            for (int i = 0, j = points.Count - 1; i < points.Count; j = i++)
+            {
+                Point a = GeoToScreen(points[j].Lat, points[j].Lon);
+                Point b = GeoToScreen(points[i].Lat, points[i].Lon);
+                area += a.X * b.Y - b.X * a.Y;
+            }
+            return Math.Abs(area) * 0.5;
+        }
+
         private void EndSelection()
         {
             _dragMode = DragMode.None;
@@ -2467,6 +2659,7 @@ namespace AeroSceneryNG.UI
 
             _selection = rect;
             _selectionCells.Clear();
+            _selectionPolygon.Clear();
             InvalidateVisual();
 
             if (raiseImmediately)

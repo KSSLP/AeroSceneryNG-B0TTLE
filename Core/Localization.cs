@@ -79,7 +79,11 @@ namespace AeroSceneryNG.Core
 
                 // Selection
                 ["1  选择制作区域"] = "1  Select area",
+                ["网格框选"] = "Grid selection",
+                ["自由圈选"] = "Freehand selection",
                 ["单击网格 · 拖拽批量"] = "Click cells · drag to select",
+                ["单击网格 · 拖拽框选"] = "Click cells · drag to box-select",
+                ["圈选区域 · 自动生成"] = "Draw an area · auto-generate",
                 ["降低微调网格"] = "Coarser grid",
                 ["提高微调网格"] = "Finer grid",
                 ["搜索城市，如 北京 / 长海县"] = "Search a city, e.g. Beijing / New York",
@@ -108,10 +112,13 @@ namespace AeroSceneryNG.Core
                 [" · 全速耗时待实测"] = " · full-speed time not measured yet",
                 ["大小：本机样本 FS4 {0} 个 / FSG {1} 个 / TTH {2} 个；无样本格式按项目实测参考值估算。"] =
                     "Size: local samples FS4 {0} / FSG {1} / TTH {2}; formats without samples use this project's measured reference values.",
-                ["耗时：按本机全速实测 {0:F2} 瓦片/秒估算（含下载与转换，随网络、图源和当时选项变化）。"] =
-                    "Time: from a real full-speed run on this machine ({0:F2} tiles/s, including download and conversion; varies with network, source and options).",
-                ["耗时：按本机全速编码基准 {0:F2} 瓦片/秒（DXT1） / {1:F2} 瓦片/秒（ETC2）估算，不含下载与高程。"] =
-                    "Time: from local full-speed encode benchmarks ({0:F2} tiles/s DXT1 / {1:F2} tiles/s ETC2), excluding downloads and elevation.",
+                ["耗时：按本机全速实测 {0:F2} 瓦片/秒估算影像（含下载与转换）{1}。"] =
+                    "Time: imagery from a real full-speed run on this machine ({0:F2} tiles/s, including download and conversion){1}.",
+                ["耗时：按本机全速编码基准 {0:F2} 瓦片/秒（DXT1） / {1:F2} 瓦片/秒（ETC2）估算影像（不含下载）{2}。"] =
+                    "Time: imagery from local full-speed encode benchmarks ({0:F2} tiles/s DXT1 / {1:F2} tiles/s ETC2, excluding downloads){2}.",
+                ["，另加{0}"] = ", plus {0}",
+                ["高程约 {0}"] = "elevation about {0}",
+                ["建筑体块约 {0}"] = "buildings about {0}",
                 ["耗时：正在本机实测全速编码速度，完成后自动更新。"] =
                     "Time: measuring this machine's full-speed encode rate; the estimate will update when finished.",
                 ["耗时：尚无本机实测数据，开始一次全速生成后会自动记录。"] =
@@ -175,6 +182,8 @@ namespace AeroSceneryNG.Core
                 // Map
                 ["左键拖拽框选 · 单击网格微调 · 右键平移 · 滚轮缩放"] =
                     "Left-drag to select · click cells to fine-tune · right-drag to pan · wheel to zoom",
+                ["按住左键自由圈选 · 松开自动生成区域 · 右键平移 · 滚轮缩放"] =
+                    "Hold left button to draw an area · release to generate it · right-drag to pan · wheel to zoom",
                 ["放大"] = "Zoom in",
                 ["缩小"] = "Zoom out",
                 ["AeroScenery NG · 多线程下载 · LZHAM / ETC2"] =
@@ -385,6 +394,10 @@ namespace AeroSceneryNG.Core
                 ["选择手机 FSG 的 files 目录（可留空）"] = "Choose the mobile FSG files folder (optional)",
                 ["选择原图输出目录"] = "Choose the source-image output folder",
                 ["选择瓦片缓存目录"] = "Choose the tile cache folder",
+                ["正在统计缓存…"] = "Measuring cache…",
+                ["正在清理旧缓存…"] = "Trimming old cache…",
+                ["正在清理缓存…"] = "Clearing cache…",
+                ["部分文件无法删除"] = "some files could not be deleted",
                 ["缓存已清空"] = "Cache cleared",
                 ["缓存已清空：{0}"] = "Cache cleared: {0}",
                 ["清理缓存失败：{0}"] = "Clearing cache failed: {0}",

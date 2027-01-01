@@ -114,6 +114,9 @@ namespace AeroSceneryNG.Core
         public string Fs4ImagesDirectory;
         public string FsgImagesDirectory;
         public string TmePath;
+        public TimeSpan ImageElapsed;
+        public TimeSpan ElevationElapsed;
+        public TimeSpan BuildingsElapsed;
         public TimeSpan Elapsed;
         public List<string> Errors = new List<string>();
     }
@@ -468,10 +471,16 @@ namespace AeroSceneryNG.Core
                 }
             }
 
+            TimeSpan imageElapsed = watch.Elapsed;
+            TimeSpan elevationElapsed = TimeSpan.Zero;
+            TimeSpan buildingsElapsed = TimeSpan.Zero;
             int elevationTiles = 0;
             string elevationDirectory = null;
             if (job.GenerateElevation && job.Target.SupportsTerrainFeatures())
             {
+                Stopwatch terrainWatch = Stopwatch.StartNew();
+                long buildingLoadTicks = 0;
+                long buildingRasterTicks = 0;
                 int elevationLevel = Math.Clamp(job.ElevationLevel, 10, 13);
                 List<Afs2Tile> tiles = Afs2Grid.TilesForBounds(job.North, job.South, job.East, job.West, elevationLevel);
                 if (tiles.Count > 0)
@@ -493,6 +502,7 @@ namespace AeroSceneryNG.Core
                         Interlocked.Exchange(ref lastSuccessTime, Environment.TickCount64);
                         Interlocked.Exchange(ref isDeadlockPrompted, 0);
                         report(plans.Count, Loc.T("读取建筑轮廓…"), "高程", "", true);
+                        long loadStart = Stopwatch.GetTimestamp();
                         try
                         {
                             string loadError = "";
@@ -525,6 +535,10 @@ namespace AeroSceneryNG.Core
                             noteError(Loc.F("建筑轮廓读取失败：{0}", ex.Message));
                             buildings = new List<BuildingFootprint>();
                         }
+                        finally
+                        {
+                            Interlocked.Add(ref buildingLoadTicks, Stopwatch.GetTimestamp() - loadStart);
+                        }
                     }
 
                     int elevationDone = 0;
@@ -549,8 +563,10 @@ namespace AeroSceneryNG.Core
                                     // At L10 (~30 m per sample) real building heights turn into needles;
                                     // damp them for the default level and keep full height only for the
                                     // experimental higher-resolution levels.
+                                    long rasterStart = Stopwatch.GetTimestamp();
                                     BuildingRasterizer.Apply(samples, elevationLevel, tile.GridX, tile.GridY,
                                         buildings, elevationLevel <= 10 ? 0.35 : 1.0);
+                                    Interlocked.Add(ref buildingRasterTicks, Stopwatch.GetTimestamp() - rasterStart);
                                 }
                                 TthWriter.Write(path, elevationLevel, samples, TthWriter.GridSize, TthWriter.GridSize);
                             }
@@ -576,6 +592,16 @@ namespace AeroSceneryNG.Core
                     elevationTiles = tiles.Count;
                     try { Directory.Delete(elevationCache, true); } catch { }
 
+                    terrainWatch.Stop();
+                    double terrainSeconds = terrainWatch.Elapsed.TotalSeconds;
+                    double buildingSeconds = job.GenerateBuildings
+                        ? (Interlocked.Read(ref buildingLoadTicks) + Interlocked.Read(ref buildingRasterTicks))
+                            / (double)Stopwatch.Frequency
+                        : 0;
+                    if (buildingSeconds > terrainSeconds) buildingSeconds = terrainSeconds;
+                    elevationElapsed = TimeSpan.FromSeconds(Math.Max(0, terrainSeconds - buildingSeconds));
+                    buildingsElapsed = TimeSpan.FromSeconds(buildingSeconds);
+
                     if (job.InstallIntoScenery && job.Target.WantsFs4() && !string.IsNullOrWhiteSpace(job.SceneryDirectory))
                     {
                         string sceneryRoot = Path.GetDirectoryName(job.SceneryDirectory);
@@ -596,7 +622,10 @@ namespace AeroSceneryNG.Core
                 ElevationTiles = elevationTiles,
                 ElevationDirectory = elevationDirectory,
                 Fs4ImagesDirectory = fs4Images,
-                FsgImagesDirectory = fsgImages
+                FsgImagesDirectory = fsgImages,
+                ImageElapsed = imageElapsed,
+                ElevationElapsed = elevationElapsed,
+                BuildingsElapsed = buildingsElapsed
             };
 
             if (fs4Images != null && Directory.Exists(fs4Images))

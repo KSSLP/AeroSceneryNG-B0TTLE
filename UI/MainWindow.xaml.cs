@@ -73,6 +73,7 @@ namespace AeroSceneryNG.UI
             map.MouseGeoPositionChanged += Map_MouseGeoPositionChanged;
             map.SelectionChanged += Map_SelectionChanged;
             map.SelectionCommitted += Map_SelectionCommitted;
+            map.FreehandSelectionCommitted += Map_FreehandSelectionCommitted;
             map.GeoClicked += Map_GeoClicked;
             map.ViewChanged += Map_ViewChanged;
             map.GridLevel = viewModel.GridLevel;
@@ -172,6 +173,12 @@ namespace AeroSceneryNG.UI
             SyncMapSelection();
         }
 
+        private void Map_FreehandSelectionCommitted(IReadOnlyList<(double Lat, double Lon)> polygon)
+        {
+            viewModel.SetSelectionByPolygon(polygon);
+            SyncMapSelection();
+        }
+
         private void Map_GeoClicked(double lat, double lon)
         {
             viewModel.ToggleCell(lat, lon);
@@ -187,7 +194,9 @@ namespace AeroSceneryNG.UI
             }
 
             map.GridLevel = viewModel.GridLevel;
+            map.SelectionMode = viewModel.FreehandSelectionMode ? MapSelectionMode.Freehand : MapSelectionMode.Grid;
             map.SetSelectionCells(viewModel.SelectionCellRects());
+            map.SetSelectionPolygon(viewModel.SelectionPolygon);
             map.SetCompletedCells(viewModel.CompletedCellRects());
         }
 
@@ -200,6 +209,7 @@ namespace AeroSceneryNG.UI
                     break;
                 case nameof(MainViewModel.SelectionVersion):
                 case nameof(MainViewModel.GridLevel):
+                case nameof(MainViewModel.FreehandSelectionMode):
                     SyncMapSelection();
                     break;
             }
@@ -290,7 +300,6 @@ namespace AeroSceneryNG.UI
             };
             dialog.ShowDialog();
             ApplySource();
-            viewModel.RefreshCacheSize();
             SyncMapSelection();
             _ = viewModel.RefreshCompletedAsync();
         }

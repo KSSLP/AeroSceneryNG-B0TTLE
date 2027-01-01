@@ -6,8 +6,8 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>com.aeroscenery.mobile</ApplicationId>
-    <ApplicationVersion>20270101</ApplicationVersion>
-    <ApplicationDisplayVersion>B0TTLE-20270101</ApplicationDisplayVersion>
+    <ApplicationVersion>202701012</ApplicationVersion>
+    <ApplicationDisplayVersion>B0TTLE-20270101.2</ApplicationDisplayVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>

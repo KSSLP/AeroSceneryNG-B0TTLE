@@ -23,15 +23,33 @@ namespace AeroSceneryNG.Core
             get { return Fs4Bytes + FsgBytes + ElevationBytes; }
         }
 
-        /// <summary>Full-speed encode time from the local benchmark, excluding network and elevation.</summary>
+        /// <summary>Estimated image-pipeline time from the local encode benchmark.</summary>
+        public double? ImageSeconds { get; set; }
+
+        /// <summary>Estimated time for the elevation stage, when elevation is selected.</summary>
+        public double? ElevationSeconds { get; set; }
+
+        /// <summary>Estimated time for loading/rasterising building blocks, when selected with elevation.</summary>
+        public double? BuildingsSeconds { get; set; }
+
+        /// <summary>Total full-speed encode time from the local benchmark, including elevation/buildings.</summary>
         public double? EncodeSeconds { get; set; }
 
-        /// <summary>Full-speed end-to-end time recorded from a real run on this machine.</summary>
+        /// <summary>Total full-speed time from a real run on this machine, including elevation/buildings.</summary>
         public double? FullSpeedSeconds { get; set; }
+
+        public double ExtraSeconds
+        {
+            get { return (ElevationSeconds ?? 0) + (BuildingsSeconds ?? 0); }
+        }
 
         public double FullSpeedRateUsed { get; set; }
         public double Dxt1RateUsed { get; set; }
         public double Etc2RateUsed { get; set; }
+        public double ElevationRateUsed { get; set; }
+        public double BuildingsRateUsed { get; set; }
+        public bool ElevationFromHistory { get; set; }
+        public bool BuildingsFromHistory { get; set; }
         public int Dxt1SampleCount { get; set; }
         public int Etc2SampleCount { get; set; }
         public int TthSampleCount { get; set; }
@@ -44,7 +62,9 @@ namespace AeroSceneryNG.Core
     /// (TTC format id is read from the container header). If a format has no local sample yet,
     /// the constants below are real measurements from this project's own generated files.
     ///
-    /// Time: only a recorded full-speed run or a measured local encode benchmark is used.
+    /// Time: only a recorded full-speed run or a measured local encode benchmark is used for
+    /// imagery; elevation and building stages use recorded stage rates, falling back to the
+    /// reference measurements below until a real run has measured them on this machine.
     /// </summary>
     public static class SceneryEstimator
     {
@@ -53,6 +73,13 @@ namespace AeroSceneryNG.Core
         public const double ReferenceDxt1Bytes = 2.326 * 1024 * 1024;
         public const double ReferenceEtc2Bytes = 2383349;
         public const double ReferenceTthBytes = 371014;
+
+        // Real measurement on the development machine: one warm-cache L10 TTH tile (Terrarium
+        // sampling plus TTH write) took 9.2 s. Building loading/rasterisation is assumed to add
+        // about half of that until a full-speed run records the stage on this machine. Network,
+        // elevation level and building density can change both figures substantially.
+        public const double ReferenceElevationSecondsPerTile = 9.2;
+        public const double ReferenceBuildingsSecondsPerTile = 4.6;
 
         private const int MaxTtcSamplesPerRoot = 400;
         private const int MaxTthSamples = 400;
@@ -64,7 +91,7 @@ namespace AeroSceneryNG.Core
 
         public static SceneryEstimate Estimate(IEnumerable<SelectionCell> cells, IEnumerable<int> levels,
             GeoBounds bounds, SceneryTarget target, bool generateElevation, int elevationLevel,
-            string outputDirectory, AppSettings settings)
+            string outputDirectory, AppSettings settings, bool generateBuildings = false)
         {
             var result = new SceneryEstimate();
             List<int> wanted = (levels ?? Enumerable.Empty<int>())
@@ -95,13 +122,16 @@ namespace AeroSceneryNG.Core
             result.FsgBytes = (long)Math.Round(result.FsgTiles * etc2);
             result.ElevationBytes = (long)Math.Round(result.ElevationTiles * tth);
 
+            double? imageSeconds = null;
+            bool usedHistory = false;
             if (result.Tiles > 0 && settings != null)
             {
                 double historyRate = FullSpeedHistoryRate(settings, target);
                 if (historyRate > 0)
                 {
                     result.FullSpeedRateUsed = historyRate;
-                    result.FullSpeedSeconds = result.Tiles / historyRate;
+                    imageSeconds = result.Tiles / historyRate;
+                    usedHistory = true;
                 }
                 else
                 {
@@ -116,9 +146,35 @@ namespace AeroSceneryNG.Core
                         double seconds = 0;
                         if (dxt1Needed) seconds += result.Fs4Tiles / result.Dxt1RateUsed;
                         if (etc2Needed) seconds += result.FsgTiles / result.Etc2RateUsed;
-                        result.EncodeSeconds = seconds;
+                        imageSeconds = seconds;
                     }
                 }
+            }
+
+            result.ImageSeconds = imageSeconds;
+            if (result.ElevationTiles > 0)
+            {
+                double rate = settings != null ? settings.FullSpeedElevationTilesPerSecond : 0;
+                result.ElevationFromHistory = rate > 0;
+                if (!result.ElevationFromHistory) rate = 1.0 / ReferenceElevationSecondsPerTile;
+                result.ElevationRateUsed = rate;
+                result.ElevationSeconds = result.ElevationTiles / rate;
+            }
+
+            if (generateBuildings && result.ElevationTiles > 0)
+            {
+                double rate = settings != null ? settings.FullSpeedBuildingsTilesPerSecond : 0;
+                result.BuildingsFromHistory = rate > 0;
+                if (!result.BuildingsFromHistory) rate = 1.0 / ReferenceBuildingsSecondsPerTile;
+                result.BuildingsRateUsed = rate;
+                result.BuildingsSeconds = result.ElevationTiles / rate;
+            }
+
+            if (imageSeconds.HasValue)
+            {
+                double total = imageSeconds.Value + result.ExtraSeconds;
+                if (usedHistory) result.FullSpeedSeconds = total;
+                else result.EncodeSeconds = total;
             }
 
             return result;

@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -66,6 +67,21 @@ namespace AeroSceneryNG.UI
 
             DarkThemeRadio.Checked += Theme_Checked;
             LightThemeRadio.Checked += Theme_Checked;
+            viewModel.PropertyChanged += ViewModel_PropertyChanged;
+            Closed += SettingsWindow_Closed;
+        }
+
+        private void ViewModel_PropertyChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if ((string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == "CacheSizeText") && CacheSizeText != null)
+            {
+                CacheSizeText.Text = viewModel.CacheSizeText;
+            }
+        }
+
+        private void SettingsWindow_Closed(object sender, EventArgs e)
+        {
+            viewModel.PropertyChanged -= ViewModel_PropertyChanged;
         }
 
         private void Theme_Checked(object sender, RoutedEventArgs e)
@@ -89,6 +105,7 @@ namespace AeroSceneryNG.UI
             PageOutput.Visibility = tag == "Output" ? Visibility.Visible : Visibility.Collapsed;
             PageDirs.Visibility = tag == "Dirs" ? Visibility.Visible : Visibility.Collapsed;
             SettingsScroll.ScrollToTop();
+            if (tag == "Output") viewModel.RefreshCacheSize();
         }
 
         private void Language_Checked(object sender, RoutedEventArgs e)
@@ -186,10 +203,19 @@ namespace AeroSceneryNG.UI
             if (dialog.ShowDialog() == true) BuildingsFileBox.Text = dialog.FileName;
         }
 
-        private void ClearCache_Click(object sender, RoutedEventArgs e)
+        private async void ClearCache_Click(object sender, RoutedEventArgs e)
         {
-            viewModel.ClearCache();
-            CacheSizeText.Text = viewModel.CacheSizeText;
+            Button button = sender as Button;
+            if (button != null) button.IsEnabled = false;
+            try
+            {
+                await viewModel.ClearCacheAsync();
+            }
+            finally
+            {
+                if (button != null) button.IsEnabled = true;
+                CacheSizeText.Text = viewModel.CacheSizeText;
+            }
         }
 
         private void Save_Click(object sender, RoutedEventArgs e)
@@ -224,8 +250,10 @@ namespace AeroSceneryNG.UI
             s.SaveOriginalImages = SaveOriginalCheck.IsChecked == true;
             s.OriginalImagesDirectory = OriginalBox.Text.Trim();
 
+            // Route the folder change through the view model so the cache instance and its size
+            // display switch to the new folder immediately instead of after a restart.
+            viewModel.CacheDirectory = s.CacheDirectory;
             viewModel.SaveSettings();
-            viewModel.RefreshCacheSize();
             Close();
         }
 

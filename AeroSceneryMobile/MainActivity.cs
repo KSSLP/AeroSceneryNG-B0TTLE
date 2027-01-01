@@ -170,7 +170,7 @@ public class MainActivity : Activity
         titleStack.AddView(subtitle);
         header.AddView(titleStack, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
-        var version = MakeText("B0TTLE-20270101", 10, muted);
+        var version = MakeText("B0TTLE-20270101.2", 10, muted);
         version.Background = Round(card, 8, false);
         version.SetPadding(Dp(7), Dp(3), Dp(7), Dp(3));
         var vp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { RightMargin = Dp(6) };

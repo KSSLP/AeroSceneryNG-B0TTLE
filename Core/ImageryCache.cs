@@ -40,6 +40,16 @@ namespace AeroSceneryNG.Core
     public sealed class ImageryCache : IDisposable
     {
         private static readonly HttpClient Http = CreateHttpClient();
+        private static readonly EnumerationOptions CacheEnumerationOptions = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            ReturnSpecialDirectories = false
+        };
+
+        private const string DeletingSuffix = ".asng-deleting-";
+        private static readonly int DeleteParallelism = Math.Max(1, Math.Min(Environment.ProcessorCount, 8));
 
         private readonly string rootDirectory;
         private readonly object sync = new object();
@@ -69,6 +79,7 @@ namespace AeroSceneryNG.Core
             this.rootDirectory = EnsureWritable(rootDirectory ?? DefaultCacheDirectory);
             downloadGate = new DynamicGate(Math.Clamp(downloadThreads > 0 ? downloadThreads : 16, 1, 256));
             decodeGate = new DynamicGate(Math.Max(1, Environment.ProcessorCount));
+            ScheduleTombstoneCleanup();
         }
 
         // 由 SceneryBuilder 设置资源上限；保留 setter 兼容既有无资源限制的调用方。
@@ -506,17 +517,29 @@ namespace AeroSceneryNG.Core
 
         public long CacheSizeBytes()
         {
+            return CacheSizeBytes(CancellationToken.None);
+        }
+
+        /// <summary>Measures the cache; cancellable so a clear operation never waits for a long scan.</summary>
+        public long CacheSizeBytes(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
             long total = 0;
             try
             {
-                if (!Directory.Exists(rootDirectory)) return 0;
-                foreach (string file in Directory.EnumerateFiles(rootDirectory, "*", SearchOption.AllDirectories))
+                DirectoryInfo root = new DirectoryInfo(rootDirectory);
+                if (!root.Exists) return 0;
+                int seen = 0;
+                foreach (FileInfo file in root.EnumerateFiles("*", CacheEnumerationOptions))
                 {
-                    try { total += new FileInfo(file).Length; }
+                    if ((++seen & 63) == 0) ct.ThrowIfCancellationRequested();
+                    try { total += file.Length; }
                     catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
                 }
             }
             catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             return total;
         }
 
@@ -526,48 +549,110 @@ namespace AeroSceneryNG.Core
         /// </summary>
         public long EnforceLimit(long maxBytes)
         {
+            long remainingBytes;
+            return EnforceLimit(maxBytes, out remainingBytes);
+        }
+
+        /// <summary>
+        /// Single-pass variant of <see cref="EnforceLimit(long)"/> that also reports the cache size
+        /// left after trimming, so callers do not have to scan the directory a second time.
+        /// </summary>
+        public long EnforceLimit(long maxBytes, out long remainingBytes)
+        {
+            return EnforceLimit(maxBytes, out remainingBytes, CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Single-pass, cancellable trim. Files are removed in parallel because a tile cache is
+        /// typically made of a very large number of tiny files.
+        /// </summary>
+        public long EnforceLimit(long maxBytes, out long remainingBytes, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            remainingBytes = 0;
             if (maxBytes <= 0) return 0;
 
-            long total = CacheSizeBytes();
-            if (total <= maxBytes) return 0;
-
+            long total = 0;
             long freed = 0;
+            var files = new List<CacheFileEntry>();
             try
             {
-                var files = new List<FileInfo>();
-                foreach (string file in Directory.EnumerateFiles(rootDirectory, "*", SearchOption.AllDirectories))
+                DirectoryInfo root = new DirectoryInfo(rootDirectory);
+                if (!root.Exists) return 0;
+                int seen = 0;
+                foreach (FileInfo info in root.EnumerateFiles("*", CacheEnumerationOptions))
                 {
-                    try
-                    {
-                        var info = new FileInfo(file);
-                        if (!info.Name.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
-                        {
-                            files.Add(info);
-                        }
-                    }
-                    catch (IOException) { }
-                }
-
-                files.Sort((a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
-                foreach (FileInfo info in files)
-                {
-                    if (total - freed <= maxBytes) break;
+                    if ((++seen & 63) == 0) ct.ThrowIfCancellationRequested();
                     try
                     {
                         long length = info.Length;
-                        info.Delete();
-                        freed += length;
+                        total += length;
+                        if (!info.Name.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
+                        {
+                            files.Add(new CacheFileEntry
+                            {
+                                Path = info.FullName,
+                                Length = length,
+                                LastWriteUtcTicks = info.LastWriteTimeUtc.Ticks
+                            });
+                        }
                     }
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
                 }
 
+                if (total <= maxBytes)
+                {
+                    remainingBytes = total;
+                    return 0;
+                }
+
+                files.Sort((a, b) => a.LastWriteUtcTicks.CompareTo(b.LastWriteUtcTicks));
+                int deleteCount = 0;
+                long planned = 0;
+                while (deleteCount < files.Count && total - planned > maxBytes)
+                {
+                    planned += files[deleteCount].Length;
+                    deleteCount++;
+                }
+
+                long actualFreed = 0;
+                try
+                {
+                    Parallel.For(0, deleteCount, new ParallelOptions
+                    {
+                        MaxDegreeOfParallelism = DeleteParallelism,
+                        CancellationToken = ct
+                    }, i =>
+                    {
+                        try
+                        {
+                            File.Delete(files[i].Path);
+                            Interlocked.Add(ref actualFreed, files[i].Length);
+                        }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    });
+                }
+                finally
+                {
+                    freed = Interlocked.Read(ref actualFreed);
+                }
+
+                ct.ThrowIfCancellationRequested();
                 RemoveEmptyDirectories(rootDirectory);
+            }
+            catch (OperationCanceledException)
+            {
+                ClearMemory();
+                remainingBytes = Math.Max(0, total - freed);
+                throw;
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
 
             ClearMemory();
+            remainingBytes = Math.Max(0, total - freed);
             return freed;
         }
 
@@ -575,7 +660,15 @@ namespace AeroSceneryNG.Core
         {
             try
             {
-                foreach (string directory in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories))
+                var directories = new List<string>();
+                foreach (string directory in Directory.EnumerateDirectories(root, "*", CacheEnumerationOptions))
+                {
+                    directories.Add(directory);
+                }
+
+                // Delete children before parents; top-down enumeration alone leaves empty branches behind.
+                directories.Sort((a, b) => b.Length.CompareTo(a.Length));
+                foreach (string directory in directories)
                 {
                     try
                     {
@@ -585,21 +678,186 @@ namespace AeroSceneryNG.Core
                         }
                     }
                     catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
                 }
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
 
-        public void ClearDiskCache()
+        /// <summary>
+        /// Empties the cache without walking the whole tree on the caller's thread. When the root
+        /// can be moved, the old tree is renamed to a tombstone and deleted in the background;
+        /// the caller gets an empty cache directory immediately. Returns the bytes left behind.
+        /// </summary>
+        public long ClearDiskCache()
         {
             ClearMemory();
+
+            string tombstone = null;
             try
             {
-                if (Directory.Exists(rootDirectory)) Directory.Delete(rootDirectory, true);
+                string full = Path.GetFullPath(rootDirectory);
+                string parent = Path.GetDirectoryName(full);
+                string name = Path.GetFileName(full);
+                if (!string.IsNullOrEmpty(parent) && !string.IsNullOrEmpty(name) && Directory.Exists(full))
+                {
+                    string candidate = Path.Combine(parent, name + DeletingSuffix + Guid.NewGuid().ToString("N"));
+                    Directory.Move(full, candidate);
+                    tombstone = candidate;
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+
+            if (tombstone != null)
+            {
+                try { Directory.CreateDirectory(rootDirectory); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                QueueDeleteDirectory(tombstone);
+                return 0;
+            }
+
+            // Rename can fail when a map tile or another process holds a handle inside the root.
+            // Fall back to a parallel in-place delete, keeping the root directory itself.
+            try
+            {
+                if (Directory.Exists(rootDirectory)) DeleteDirectoryTree(rootDirectory);
                 Directory.CreateDirectory(rootDirectory);
             }
             catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return CacheSizeBytes();
+        }
+
+        /// <summary>Removes tombstones left by an earlier clear that exited before the delete finished.</summary>
+        private void ScheduleTombstoneCleanup()
+        {
+            try
+            {
+                string full = Path.GetFullPath(rootDirectory);
+                string parent = Path.GetDirectoryName(full);
+                string name = Path.GetFileName(full);
+                if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(name)) return;
+
+                string prefix = name + DeletingSuffix;
+                foreach (string directory in Directory.EnumerateDirectories(parent, prefix + "*", SearchOption.TopDirectoryOnly))
+                {
+                    string tombstone = directory;
+                    Task.Run(async () =>
+                    {
+                        await Task.Delay(2000).ConfigureAwait(false);
+                        DeleteDirectoryTree(tombstone);
+                    });
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        private static void QueueDeleteDirectory(string path)
+        {
+            Task.Run(() => DeleteDirectoryTree(path));
+        }
+
+        private static void DeleteDirectoryTree(string path)
+        {
+            try
+            {
+                if (!Directory.Exists(path)) return;
+
+                // Flatten the tree so file deletion can use all workers across different
+                // directories. Deleting one leaf directory at a time is far slower when a
+                // cache has millions of small tile directories.
+                var directories = new List<string>();
+                directories.Add(path);
+                foreach (string directory in Directory.EnumerateDirectories(path, "*", CacheEnumerationOptions))
+                {
+                    directories.Add(directory);
+                }
+
+                var failedFiles = new ConcurrentBag<string>();
+                Parallel.ForEach(directories, new ParallelOptions { MaxDegreeOfParallelism = DeleteParallelism }, directory =>
+                {
+                    string[] files;
+                    try { files = Directory.GetFiles(directory); }
+                    catch (IOException) { return; }
+                    catch (UnauthorizedAccessException) { return; }
+
+                    if (files.Length > 64)
+                    {
+                        Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = DeleteParallelism }, file =>
+                        {
+                            try { File.Delete(file); }
+                            catch (IOException) { failedFiles.Add(file); }
+                            catch (UnauthorizedAccessException) { failedFiles.Add(file); }
+                        });
+                        return;
+                    }
+
+                    foreach (string file in files)
+                    {
+                        try { File.Delete(file); }
+                        catch (IOException) { failedFiles.Add(file); }
+                        catch (UnauthorizedAccessException) { failedFiles.Add(file); }
+                    }
+                });
+
+                // Antivirus/indexers can briefly hold a freshly written tile. Retry the few
+                // failures before giving up so the old tree can still be removed in one pass.
+                for (int attempt = 0; attempt < 3 && !failedFiles.IsEmpty; attempt++)
+                {
+                    Thread.Sleep(100 * (attempt + 1));
+                    var stillFailed = new ConcurrentBag<string>();
+                    foreach (string file in failedFiles)
+                    {
+                        try { File.Delete(file); }
+                        catch (IOException) { stillFailed.Add(file); }
+                        catch (UnauthorizedAccessException) { stillFailed.Add(file); }
+                    }
+                    failedFiles = stillFailed;
+                }
+
+                // All files were removed in parallel above. Unlink the empty directory skeleton
+                // deepest-first in parallel batches; a single recursive delete is serial and can
+                // take seconds when the cache has thousands of leaf folders.
+                DeleteEmptyDirectories(directories);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        private static void DeleteEmptyDirectories(List<string> directories)
+        {
+            string[] ordered = directories.ToArray();
+            int[] depths = new int[ordered.Length];
+            for (int i = 0; i < ordered.Length; i++)
+            {
+                int depth = 0;
+                foreach (char c in ordered[i])
+                {
+                    if (c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar) depth++;
+                }
+                depths[i] = depth;
+            }
+
+            Array.Sort(depths, ordered);
+            for (int end = ordered.Length; end > 0; )
+            {
+                int depth = depths[end - 1];
+                int start = end - 1;
+                while (start > 0 && depths[start - 1] == depth) start--;
+                int from = start;
+                int to = end;
+                Parallel.For(from, to, new ParallelOptions { MaxDegreeOfParallelism = DeleteParallelism }, i =>
+                {
+                    try { Directory.Delete(ordered[i], false); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                });
+                end = start;
+            }
         }
 
         public void Dispose()
@@ -608,6 +866,13 @@ namespace AeroSceneryNG.Core
             if (control != null) control.Changed -= OnUsageChanged;
             usage = null;
             ClearMemory();
+        }
+
+        private struct CacheFileEntry
+        {
+            public string Path;
+            public long Length;
+            public long LastWriteUtcTicks;
         }
 
         private sealed class MemoryEntry

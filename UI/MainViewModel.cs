@@ -117,6 +117,11 @@ namespace AeroSceneryNG.UI
         private ImageryCache cache;
         private SceneryBuilder builder;
         private readonly ResourceUsageControl resourceUsage;
+        private readonly SemaphoreSlim cacheMaintenanceGate = new SemaphoreSlim(1, 1);
+        private CancellationTokenSource cacheScanCts;
+        private Task cacheScanTask;
+        private CancellationTokenSource cacheTrimCts;
+        private Task cacheTrimTask;
         private CancellationTokenSource cancellation;
 
         private MapSource selectedSource;
@@ -124,6 +129,8 @@ namespace AeroSceneryNG.UI
         private bool hasSelection;
         private readonly HashSet<SelectionCell> selectionCells = new HashSet<SelectionCell>();
         private readonly HashSet<SelectionCell> completedCells = new HashSet<SelectionCell>();
+        private List<(double Lat, double Lon)> selectionPolygon;
+        private bool freehandSelectionMode;
         private int gridLevel;
         private int completedCount;
         private int cacheLimitMb;
@@ -132,6 +139,8 @@ namespace AeroSceneryNG.UI
         private bool saveOriginalImages;
         private string originalImagesDirectory;
         private int completedScanVersion;
+        private int cacheSizeVersion;
+        private bool isClearingCache;
         private string outputDirectory;
         private string sceneryDirectory;
         private string fsgDirectory;
@@ -261,7 +270,7 @@ namespace AeroSceneryNG.UI
             statusMessage = Loc.T("在地图上拖拽框选区域，选择级别后点击“开始生成”。");
             detailMessage = "";
 
-            StartCommand = new RelayCommand(async () => await StartAsync(), () => HasSelection && !IsRunning && SelectedSource != null);
+            StartCommand = new RelayCommand(async () => await StartAsync(), () => HasSelection && !IsRunning && !isClearingCache && SelectedSource != null);
             CancelCommand = new RelayCommand(Cancel, () => IsRunning);
             ClearSelectionCommand = new RelayCommand(() => ClearSelection(), () => HasSelection && !IsRunning);
             BrowseOutputCommand = new RelayCommand(BrowseOutput, () => !IsRunning);
@@ -269,7 +278,7 @@ namespace AeroSceneryNG.UI
             BrowseFsgCommand = new RelayCommand(BrowseFsg, () => !IsRunning);
             OpenOutputCommand = new RelayCommand(() => OpenFolder(OutputDirectory), () => Directory.Exists(OutputDirectory));
             ToggleThemeCommand = new RelayCommand(ToggleTheme, () => true);
-            ClearCacheCommand = new RelayCommand(ClearCache, () => !IsRunning);
+            ClearCacheCommand = new RelayCommand(async () => await ClearCacheAsync(), () => !IsRunning && !queueRunning && !isClearingCache);
             UseAllLevelsCommand = new RelayCommand(() => SetAllLevels(true), () => !IsRunning);
             UseNoLevelsCommand = new RelayCommand(() => SetAllLevels(false), () => !IsRunning);
             // 返回配置只在任务结束后才允许；运行中必须留在任务页（可点取消）。
@@ -285,7 +294,7 @@ namespace AeroSceneryNG.UI
             ElevationLevelPlusCommand = new RelayCommand(() => NudgeElevationLevel(1), () => !IsRunning);
             BrowseOriginalsCommand = new RelayCommand(BrowseOriginals, () => !IsRunning);
             SearchCityCommand = new RelayCommand(async () => await ExecuteSearchCityAsync(), () => !IsRunning && !IsSearching && !string.IsNullOrWhiteSpace(SearchCityName));
-            DownloadBuildingsCommand = new RelayCommand(async () => await DownloadBuildingsAsync(), () => !IsRunning && target.SupportsTerrainFeatures());
+            DownloadBuildingsCommand = new RelayCommand(async () => await DownloadBuildingsAsync(), () => !IsRunning && !isClearingCache && target.SupportsTerrainFeatures());
             AddToQueueCommand = new RelayCommand(AddCurrentSelectionToQueue, () => HasSelection && QueueIdle && SelectedSource != null);
             RemoveQueueTaskCommand = new RelayCommand(p => RemoveQueueTask(p as QueueTaskItem), p => p is QueueTaskItem && QueueIdle);
             ClearQueueCommand = new RelayCommand(ClearQueue, () => QueueIdle && queueTasks.Count > 0);
@@ -301,12 +310,9 @@ namespace AeroSceneryNG.UI
 
             ClampZoomsForTarget();
             UpdateInheritedZooms();
-            RefreshCacheSize();
-            if (autoCleanCache && cacheLimitMb > 0)
-            {
-                long limit = (long)cacheLimitMb * 1048576L;
-                _ = Task.Run(() => { try { cache.EnforceLimit(limit); } catch { } });
-            }
+            // Cache size/trimming is intentionally deferred until the settings page is opened or
+            // a run finishes: a recursive walk over a large tile cache at launch makes the whole
+            // app (and the map's own tile reads) compete with thousands of metadata operations.
             RefreshEstimates();
             _ = RefreshCompletedAsync();
         }
@@ -349,7 +355,7 @@ namespace AeroSceneryNG.UI
 
         private bool QueueIdle
         {
-            get { return !IsRunning && !queueRunning; }
+            get { return !IsRunning && !queueRunning && !isClearingCache; }
         }
 
         public string SearchCityName
@@ -479,7 +485,14 @@ namespace AeroSceneryNG.UI
         public bool GenerateElevation
         {
             get { return generateElevation && target.SupportsTerrainFeatures(); }
-            set { generateElevation = value; settings.GenerateElevation = value; settings.Save(); OnPropertyChanged("GenerateElevation"); }
+            set
+            {
+                generateElevation = value;
+                settings.GenerateElevation = value;
+                settings.Save();
+                OnPropertyChanged("GenerateElevation");
+                RefreshEstimates();
+            }
         }
 
         public int ElevationLevel
@@ -494,6 +507,7 @@ namespace AeroSceneryNG.UI
                 settings.Save();
                 OnPropertyChanged("ElevationLevel");
                 OnPropertyChanged("ElevationLevelText");
+                RefreshEstimates();
             }
         }
 
@@ -511,6 +525,7 @@ namespace AeroSceneryNG.UI
                 settings.GenerateBuildings = value;
                 settings.Save();
                 OnPropertyChanged("GenerateBuildings");
+                RefreshEstimates();
             }
         }
 
@@ -657,6 +672,12 @@ namespace AeroSceneryNG.UI
                 OnPropertyChanged("GridLevelText");
                 if (hasSelection)
                 {
+                    List<(double Lat, double Lon)> polygon = selectionPolygon;
+                    if (polygon != null && polygon.Count >= 3 && SetSelectionByPolygon(polygon))
+                    {
+                        return;
+                    }
+
                     SetSelection(new GeoBounds(selection.North, selection.South, selection.East, selection.West));
                 }
                 else
@@ -664,6 +685,51 @@ namespace AeroSceneryNG.UI
                     ClearSelection();
                 }
             }
+        }
+
+        public bool GridSelectionMode
+        {
+            get { return !freehandSelectionMode; }
+            set { if (value) SetFreehandSelectionMode(false); }
+        }
+
+        public bool FreehandSelectionMode
+        {
+            get { return freehandSelectionMode; }
+            set { if (value) SetFreehandSelectionMode(true); }
+        }
+
+        private void SetFreehandSelectionMode(bool enabled)
+        {
+            if (freehandSelectionMode == enabled) return;
+            freehandSelectionMode = enabled;
+            OnPropertyChanged("GridSelectionMode");
+            OnPropertyChanged("FreehandSelectionMode");
+            OnPropertyChanged("SelectionModeHint");
+            OnPropertyChanged("MapHintText");
+        }
+
+        public string SelectionModeHint
+        {
+            get
+            {
+                return Loc.T(freehandSelectionMode ? "圈选区域 · 自动生成" : "单击网格 · 拖拽框选");
+            }
+        }
+
+        public string MapHintText
+        {
+            get
+            {
+                return Loc.T(freehandSelectionMode
+                    ? "按住左键自由圈选 · 松开自动生成区域 · 右键平移 · 滚轮缩放"
+                    : "左键拖拽框选 · 单击网格微调 · 右键平移 · 滚轮缩放");
+            }
+        }
+
+        public IReadOnlyList<(double Lat, double Lon)> SelectionPolygon
+        {
+            get { return selectionPolygon; }
         }
 
         public string GridLevelText
@@ -1307,7 +1373,7 @@ namespace AeroSceneryNG.UI
 
                                 if (polygonPoints.Count > 0)
                                 {
-                                    SelectCellsByPolygon(polygonPoints);
+                                    SetSelectionByPolygon(polygonPoints.Select(p => (p.Lat, p.Lon)).ToList());
                                     MapCenterChanged?.Invoke(centerLat, centerLon);
                                     StatusMessage = Loc.F("已按真实边界选中 {0}。", queryName);
                                     IsSearching = false;
@@ -1386,78 +1452,37 @@ namespace AeroSceneryNG.UI
             IsSearching = false;
         }
 
-                private void SelectCellsByPolygon(List<(double Lon, double Lat)> polygon)
+        /// <summary>
+        /// Selects every grid cell overlapped by a freehand lasso or district polygon.
+        /// Coordinates are WGS84 degrees.
+        /// </summary>
+        public bool SetSelectionByPolygon(IReadOnlyList<(double Lat, double Lon)> polygon)
         {
-            int level = GridLevel;
+            if (polygon == null || polygon.Count < 3) return false;
 
-            double minLon = polygon.Min(p => p.Lon);
-            double maxLon = polygon.Max(p => p.Lon);
-            double minLat = polygon.Min(p => p.Lat);
-            double maxLat = polygon.Max(p => p.Lat);
+            List<SelectionCell> cells = TileSelection.CellsForPolygon(polygon, gridLevel);
+            if (cells.Count == 0) return false;
 
-            int minGridX = Afs2Grid.TileX(minLon, level);
-            int maxGridX = Afs2Grid.TileX(maxLon, level);
-            int minGridY = Afs2Grid.TileY(minLat, level);
-            int maxGridY = Afs2Grid.TileY(maxLat, level);
-
+            selectionPolygon = new List<(double Lat, double Lon)>(polygon);
             selectionCells.Clear();
-
-            for (int gx = minGridX; gx <= maxGridX; gx++)
+            foreach (SelectionCell cell in cells)
             {
-                for (int gy = minGridY; gy <= maxGridY; gy++)
-                {
-                    double lonWest = Afs2Grid.LonAtGridX(gx, level);
-                    double lonEast = Afs2Grid.LonAtGridX(gx + 1, level);
-                    double latNorth = Afs2Grid.LatAtGridY(gy, level);
-                    double latSouth = Afs2Grid.LatAtGridY(gy + 1, level);
-                    
-                    double centerLon = (lonWest + lonEast) / 2;
-                    double centerLat = (latNorth + latSouth) / 2;
-
-                    // 👇 核心修复：判定中心点、四个角、甚至一条边的中点，只要有一点在范围内，就选中！
-                    bool hit = IsPointInPolygon(centerLon, centerLat, polygon) ||
-                               IsPointInPolygon(lonWest, latNorth, polygon) ||
-                               IsPointInPolygon(lonEast, latNorth, polygon) ||
-                               IsPointInPolygon(lonWest, latSouth, polygon) ||
-                               IsPointInPolygon(lonEast, latSouth, polygon) ||
-                               IsPointInPolygon(centerLon, latNorth, polygon) ||
-                               IsPointInPolygon(centerLon, latSouth, polygon) ||
-                               IsPointInPolygon(lonWest, centerLat, polygon) ||
-                               IsPointInPolygon(lonEast, centerLat, polygon);
-
-                    if (hit)
-                    {
-                        selectionCells.Add(TileSelection.CellAt(centerLat, centerLon, level));
-                    }
-                }
+                selectionCells.Add(cell);
             }
 
             selection = UnionOfCells(selectionCells);
-            HasSelection = selectionCells.Count > 0;
-            
+            HasSelection = true;
             OnPropertyChanged("SelectionText");
             OnPropertyChanged("SelectionGridText");
             SelectionVersion++;
             OnPropertyChanged("SelectionVersion");
             RefreshEstimates();
-        }
-
-        private bool IsPointInPolygon(double lon, double lat, List<(double Lon, double Lat)> polygon)
-        {
-            bool inside = false;
-            for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
-            {
-                if (((polygon[i].Lat > lat) != (polygon[j].Lat > lat)) &&
-                    (lon < (polygon[j].Lon - polygon[i].Lon) * (lat - polygon[i].Lat) / (polygon[j].Lat - polygon[i].Lat) + polygon[i].Lon))
-                {
-                    inside = !inside;
-                }
-            }
-            return inside;
+            return true;
         }
 
         public void SetSelection(GeoBounds bounds)
         {
+            selectionPolygon = null;
             selectionCells.Clear();
             if (bounds.IsValid)
             {
@@ -1481,6 +1506,7 @@ namespace AeroSceneryNG.UI
         {
             if (IsRunning) return;
 
+            selectionPolygon = null;
             SelectionCell cell = TileSelection.CellAt(latitude, longitude, gridLevel);
             if (!selectionCells.Add(cell))
             {
@@ -1511,6 +1537,7 @@ namespace AeroSceneryNG.UI
 
         public void ClearSelection()
         {
+            selectionPolygon = null;
             selectionCells.Clear();
             hasSelection = false;
             selection = default(GeoBounds);
@@ -1555,8 +1582,10 @@ namespace AeroSceneryNG.UI
                 metresPerPixel = Math.Max(metresPerPixel, Afs2Grid.MetresPerPixel(layer.Level, selection.CenterLat));
             }
 
+            bool elevationSelected = GenerateElevation;
+            bool buildingsSelected = elevationSelected && GenerateBuildings;
             SceneryEstimate estimate = SceneryEstimator.Estimate(selectionCells, levels, selection, target,
-                generateElevation, elevationLevel, outputDirectory, settings);
+                elevationSelected, elevationLevel, outputDirectory, settings, buildingsSelected);
 
             if (estimate.Tiles == 0)
             {
@@ -1667,13 +1696,13 @@ namespace AeroSceneryNG.UI
             string time;
             if (estimate.FullSpeedSeconds.HasValue)
             {
-                time = Loc.F("耗时：按本机全速实测 {0:F2} 瓦片/秒估算（含下载与转换，随网络、图源和当时选项变化）。",
-                    estimate.FullSpeedRateUsed);
+                time = Loc.F("耗时：按本机全速实测 {0:F2} 瓦片/秒估算影像（含下载与转换）{1}。",
+                    estimate.FullSpeedRateUsed, BuildExtraTimeBasis(estimate));
             }
             else if (estimate.EncodeSeconds.HasValue)
             {
-                time = Loc.F("耗时：按本机全速编码基准 {0:F2} 瓦片/秒（DXT1） / {1:F2} 瓦片/秒（ETC2）估算，不含下载与高程。",
-                    estimate.Dxt1RateUsed, estimate.Etc2RateUsed);
+                time = Loc.F("耗时：按本机全速编码基准 {0:F2} 瓦片/秒（DXT1） / {1:F2} 瓦片/秒（ETC2）估算影像（不含下载）{2}。",
+                    estimate.Dxt1RateUsed, estimate.Etc2RateUsed, BuildExtraTimeBasis(estimate));
             }
             else if (benchmarkPending)
             {
@@ -1684,6 +1713,16 @@ namespace AeroSceneryNG.UI
                 time = Loc.T("耗时：尚无本机实测数据，开始一次全速生成后会自动记录。");
             }
             return size + "\n" + time;
+        }
+
+        private static string BuildExtraTimeBasis(SceneryEstimate estimate)
+        {
+            var parts = new List<string>();
+            if (estimate.ElevationSeconds.HasValue)
+                parts.Add(Loc.F("高程约 {0}", FormatDuration(estimate.ElevationSeconds.Value)));
+            if (estimate.BuildingsSeconds.HasValue)
+                parts.Add(Loc.F("建筑体块约 {0}", FormatDuration(estimate.BuildingsSeconds.Value)));
+            return parts.Count == 0 ? "" : Loc.F("，另加{0}", string.Join(" + ", parts));
         }
 
         private static string FormatDuration(double seconds)
@@ -1791,7 +1830,7 @@ namespace AeroSceneryNG.UI
 
         private async Task DownloadBuildingsAsync()
         {
-            if (IsRunning) return;
+            if (IsRunning || isClearingCache) return;
             if (!HasSelection)
             {
                 StatusMessage = Loc.T("请先在地图上框选区域");
@@ -1856,15 +1895,7 @@ namespace AeroSceneryNG.UI
         private void ApplyCacheLimit()
         {
             if (!autoCleanCache || cacheLimitMb <= 0) return;
-            try
-            {
-                cache.EnforceLimit((long)cacheLimitMb * 1048576L);
-                RefreshCacheSize();
-            }
-            catch (Exception ex)
-            {
-                StatusMessage = "清理缓存失败：" + ex.Message;
-            }
+            _ = TrimCacheAndRefreshAsync((long)cacheLimitMb * 1048576L);
         }
 
         public async Task RefreshCompletedAsync()
@@ -1963,6 +1994,7 @@ namespace AeroSceneryNG.UI
             RemoveQueueTaskCommand?.RaiseCanExecuteChanged();
             ClearQueueCommand?.RaiseCanExecuteChanged();
             StartQueueCommand?.RaiseCanExecuteChanged();
+            ClearCacheCommand?.RaiseCanExecuteChanged();
         }
 
         public void AddCurrentSelectionToQueue()
@@ -2173,7 +2205,7 @@ namespace AeroSceneryNG.UI
 
         private async Task StartAsync()
         {
-            if (!HasSelection || IsRunning) return;
+            if (!HasSelection || IsRunning || isClearingCache) return;
 
             MapSources.TiandituKey = TiandituKey ?? "";
             MapSources.MapboxKey = MapboxKey ?? "";
@@ -2387,14 +2419,22 @@ namespace AeroSceneryNG.UI
 
         private void RecordFullSpeedThroughput(SceneryTarget jobTarget, ScenerySummary summary)
         {
-            if (!fullSpeedRun || summary.Tiles <= 0 || summary.Failed > 0 || summary.Elapsed.TotalSeconds < 0.5) return;
-            double rate = summary.Tiles / summary.Elapsed.TotalSeconds;
-            switch (jobTarget)
+            if (!fullSpeedRun || summary.Tiles <= 0 || summary.Failed > 0) return;
+            double imageSeconds = summary.ImageElapsed.TotalSeconds;
+            if (imageSeconds >= 0.5)
             {
-                case SceneryTarget.Fsg: settings.FullSpeedFsgTilesPerSecond = rate; break;
-                case SceneryTarget.Both: settings.FullSpeedBothTilesPerSecond = rate; break;
-                default: settings.FullSpeedFs4TilesPerSecond = rate; break;
+                double rate = summary.Tiles / imageSeconds;
+                switch (jobTarget)
+                {
+                    case SceneryTarget.Fsg: settings.FullSpeedFsgTilesPerSecond = rate; break;
+                    case SceneryTarget.Both: settings.FullSpeedBothTilesPerSecond = rate; break;
+                    default: settings.FullSpeedFs4TilesPerSecond = rate; break;
+                }
             }
+            if (summary.ElevationTiles > 0 && summary.ElevationElapsed.TotalSeconds >= 0.5)
+                settings.FullSpeedElevationTilesPerSecond = summary.ElevationTiles / summary.ElevationElapsed.TotalSeconds;
+            if (summary.ElevationTiles > 0 && summary.BuildingsElapsed.TotalSeconds >= 0.5)
+                settings.FullSpeedBuildingsTilesPerSecond = summary.ElevationTiles / summary.BuildingsElapsed.TotalSeconds;
             settings.Save();
         }
 
@@ -2502,31 +2542,167 @@ namespace AeroSceneryNG.UI
             ThemeChanged(this, EventArgs.Empty);
         }
 
-        public void ClearCache()
+        private static string FormatCacheSize(long bytes)
         {
+            return bytes >= 1073741824
+                ? string.Format("{0:F1} GB", bytes / 1073741824.0)
+                : string.Format("{0:F0} MB", bytes / 1048576.0);
+        }
+
+        public async Task ClearCacheAsync()
+        {
+            if (isClearingCache || IsRunning || queueRunning) return;
+
+            isClearingCache = true;
+            ClearCacheCommand.RaiseCanExecuteChanged();
+            StartCommand.RaiseCanExecuteChanged();
+            DownloadBuildingsCommand.RaiseCanExecuteChanged();
+            RefreshQueueCommands();
+            int version = ++cacheSizeVersion;
+            ImageryCache target = cache;
+            CacheSizeText = Loc.T("正在清理缓存…");
+            StatusMessage = Loc.T("正在清理缓存…");
             try
             {
-                cache.ClearDiskCache();
-                cache.ClearMemory();
-                RefreshCacheSize();
-                StatusMessage = Loc.T("缓存已清空");
+                // A size scan or trim may still be walking the old tree. Cancel and wait for the
+                // workers to leave it before renaming/deleting, otherwise the rename fails on an
+                // open directory handle and clear falls back to a much slower in-place delete.
+                await StopCacheScanAsync();
+                await StopCacheTrimAsync();
+                await cacheMaintenanceGate.WaitAsync();
+                try
+                {
+                    if (!ReferenceEquals(target, cache)) return;
+                    long remaining = await Task.Run(() => target.ClearDiskCache());
+                    if (ReferenceEquals(target, cache))
+                    {
+                        StatusMessage = remaining > 0
+                            ? Loc.F("清空缓存失败：{0}", Loc.T("部分文件无法删除"))
+                            : Loc.T("缓存已清空");
+                        if (version == cacheSizeVersion) CacheSizeText = FormatCacheSize(remaining);
+                    }
+                }
+                finally { cacheMaintenanceGate.Release(); }
             }
             catch (Exception ex)
             {
-                StatusMessage = Loc.F("清空缓存失败：{0}", ex.Message);
+                if (version == cacheSizeVersion && ReferenceEquals(target, cache))
+                {
+                    CacheSizeText = "—";
+                    StatusMessage = Loc.F("清空缓存失败：{0}", ex.Message);
+                }
+            }
+            finally
+            {
+                isClearingCache = false;
+                ClearCacheCommand.RaiseCanExecuteChanged();
+                StartCommand.RaiseCanExecuteChanged();
+                DownloadBuildingsCommand.RaiseCanExecuteChanged();
+                RefreshQueueCommands();
             }
         }
 
         public void RefreshCacheSize()
         {
+            _ = RefreshCacheSizeAsync();
+        }
+
+        private async Task StopCacheScanAsync()
+        {
+            cacheScanCts?.Cancel();
+            Task task = cacheScanTask;
+            if (task != null)
+            {
+                try { await task; }
+                catch { }
+            }
+        }
+
+        private async Task StopCacheTrimAsync()
+        {
+            cacheTrimCts?.Cancel();
+            Task task = cacheTrimTask;
+            if (task != null)
+            {
+                try { await task; }
+                catch { }
+            }
+        }
+
+        private async Task RefreshCacheSizeAsync()
+        {
+            int version = ++cacheSizeVersion;
+            ImageryCache target = cache;
+            await StopCacheScanAsync();
+            if (version != cacheSizeVersion || !ReferenceEquals(target, cache)) return;
+
+            CancellationTokenSource cts = new CancellationTokenSource();
+            cacheScanCts = cts;
+            if (!isClearingCache) CacheSizeText = Loc.T("正在统计缓存…");
+            Task<long> work = null;
             try
             {
-                long bytes = cache.CacheSizeBytes();
-                CacheSizeText = bytes >= 1073741824
-                    ? string.Format("{0:F1} GB", bytes / 1073741824.0)
-                    : string.Format("{0:F0} MB", bytes / 1048576.0);
+                work = Task.Run(() => target.CacheSizeBytes(cts.Token), cts.Token);
+                cacheScanTask = work;
+                long bytes = await work;
+                if (version != cacheSizeVersion || !ReferenceEquals(target, cache)) return;
+                CacheSizeText = FormatCacheSize(bytes);
             }
-            catch { CacheSizeText = "—"; }
+            catch (OperationCanceledException) { }
+            catch
+            {
+                if (version == cacheSizeVersion && ReferenceEquals(target, cache)) CacheSizeText = "—";
+            }
+            finally
+            {
+                if (ReferenceEquals(cacheScanTask, work)) cacheScanTask = null;
+                if (ReferenceEquals(cacheScanCts, cts)) cacheScanCts = null;
+                cts.Dispose();
+            }
+        }
+
+        private async Task TrimCacheAndRefreshAsync(long limit)
+        {
+            int version = ++cacheSizeVersion;
+            ImageryCache target = cache;
+            cacheTrimCts?.Cancel();
+            CancellationTokenSource cts = new CancellationTokenSource();
+            cacheTrimCts = cts;
+            if (!isClearingCache) CacheSizeText = Loc.T("正在清理旧缓存…");
+            bool acquired = false;
+            Task<long> work = null;
+            try
+            {
+                await cacheMaintenanceGate.WaitAsync();
+                acquired = true;
+                if (cts.IsCancellationRequested || version != cacheSizeVersion || !ReferenceEquals(target, cache)) return;
+                work = Task.Run(() =>
+                {
+                    long left;
+                    target.EnforceLimit(limit, out left, cts.Token);
+                    return left;
+                }, cts.Token);
+                cacheTrimTask = work;
+                long remaining = await work;
+                if (version != cacheSizeVersion || !ReferenceEquals(target, cache)) return;
+                CacheSizeText = FormatCacheSize(remaining);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (version == cacheSizeVersion && ReferenceEquals(target, cache))
+                {
+                    CacheSizeText = "—";
+                    StatusMessage = Loc.F("清理缓存失败：{0}", ex.Message);
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(cacheTrimTask, work)) cacheTrimTask = null;
+                if (ReferenceEquals(cacheTrimCts, cts)) cacheTrimCts = null;
+                cts.Dispose();
+                if (acquired) cacheMaintenanceGate.Release();
+            }
         }
 
         public void Shutdown()
@@ -2534,6 +2710,8 @@ namespace AeroSceneryNG.UI
             settings.Levels = Layers.Where(l => l.IsSelected).Select(l => l.Level).ToArray();
             settings.Save();
             benchmarkCts?.Cancel();
+            cacheScanCts?.Cancel();
+            cacheTrimCts?.Cancel();
             Cancel();
             cache.Dispose();
         }

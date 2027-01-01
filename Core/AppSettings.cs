@@ -43,6 +43,10 @@ namespace AeroSceneryNG.Core
         public double FullSpeedFsgTilesPerSecond { get; set; }
         public double FullSpeedBothTilesPerSecond { get; set; }
 
+        // Measured full-speed terrain stage throughput (elevation tiles/second; buildings per elevation tile).
+        public double FullSpeedElevationTilesPerSecond { get; set; }
+        public double FullSpeedBuildingsTilesPerSecond { get; set; }
+
         // Local encode benchmark used only when no full-speed run has been recorded for the target.
         public double BenchmarkDxt1TilesPerSecond { get; set; }
         public double BenchmarkEtc2TilesPerSecond { get; set; }
@@ -225,6 +229,8 @@ namespace AeroSceneryNG.Core
             FullSpeedFs4TilesPerSecond = CleanRate(FullSpeedFs4TilesPerSecond);
             FullSpeedFsgTilesPerSecond = CleanRate(FullSpeedFsgTilesPerSecond);
             FullSpeedBothTilesPerSecond = CleanRate(FullSpeedBothTilesPerSecond);
+            FullSpeedElevationTilesPerSecond = CleanRate(FullSpeedElevationTilesPerSecond);
+            FullSpeedBuildingsTilesPerSecond = CleanRate(FullSpeedBuildingsTilesPerSecond);
             BenchmarkDxt1TilesPerSecond = CleanRate(BenchmarkDxt1TilesPerSecond);
             BenchmarkEtc2TilesPerSecond = CleanRate(BenchmarkEtc2TilesPerSecond);
             BenchmarkWorkers = Math.Clamp(BenchmarkWorkers, 0, 16);
