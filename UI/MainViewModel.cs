@@ -171,6 +171,11 @@ namespace AeroSceneryNG.UI
         private string taskCurrentText = "";
         private string taskInfoText = "";
         private string taskOutputPath = "";
+        private Task benchmarkTask;
+        private CancellationTokenSource benchmarkCts;
+        private string benchmarkFailedKey = "";
+        private bool fullSpeedRun;
+        private string estimateBasisText = "";
         private long lastSpeedBytes;
         private DateTime lastSpeedAt = DateTime.UtcNow;
         private double lastSpeed;
@@ -181,6 +186,12 @@ namespace AeroSceneryNG.UI
         private int taskTotal;
         private int taskFailed;
         private SceneryJob currentJob;
+
+        private readonly ObservableCollection<QueueTaskItem> queueTasks = new ObservableCollection<QueueTaskItem>();
+        private bool queueRunning;
+        private bool queueCancelRequested;
+        private bool autoRestartRequested;
+        private string queueSummaryText = "";
 
         public event Action<double, double> MapCenterChanged;
 
@@ -274,7 +285,19 @@ namespace AeroSceneryNG.UI
             ElevationLevelPlusCommand = new RelayCommand(() => NudgeElevationLevel(1), () => !IsRunning);
             BrowseOriginalsCommand = new RelayCommand(BrowseOriginals, () => !IsRunning);
             SearchCityCommand = new RelayCommand(async () => await ExecuteSearchCityAsync(), () => !IsRunning && !IsSearching && !string.IsNullOrWhiteSpace(SearchCityName));
-            DownloadBuildingsCommand = new RelayCommand(async () => await DownloadBuildingsAsync(), () => !IsRunning);
+            DownloadBuildingsCommand = new RelayCommand(async () => await DownloadBuildingsAsync(), () => !IsRunning && target.SupportsTerrainFeatures());
+            AddToQueueCommand = new RelayCommand(AddCurrentSelectionToQueue, () => HasSelection && QueueIdle && SelectedSource != null);
+            RemoveQueueTaskCommand = new RelayCommand(p => RemoveQueueTask(p as QueueTaskItem), p => p is QueueTaskItem && QueueIdle);
+            ClearQueueCommand = new RelayCommand(ClearQueue, () => QueueIdle && queueTasks.Count > 0);
+            StartQueueCommand = new RelayCommand(async () => await RunQueueAsync(), () => QueueIdle && queueTasks.Count > 0);
+            queueTasks.CollectionChanged += (s, e) =>
+            {
+                OnPropertyChanged("HasNoQueueTasks");
+                OnPropertyChanged("HasQueueTasks");
+                OnPropertyChanged("QueueCountText");
+                RefreshQueueCommands();
+            };
+            LoadQueue();
 
             ClampZoomsForTarget();
             UpdateInheritedZooms();
@@ -291,6 +314,43 @@ namespace AeroSceneryNG.UI
         public ObservableCollection<MapSource> Sources { get; private set; }
         public ObservableCollection<LevelOption> Layers { get; private set; }
         public ObservableCollection<string> TaskLogs { get; private set; }
+        public ObservableCollection<QueueTaskItem> QueueTasks { get { return queueTasks; } }
+
+        public bool HasNoQueueTasks
+        {
+            get { return queueTasks.Count == 0; }
+        }
+
+        public bool HasQueueTasks
+        {
+            get { return queueTasks.Count > 0; }
+        }
+
+        public string QueueCountText
+        {
+            get { return Loc.F("共 {0} 项", queueTasks.Count); }
+        }
+
+        public string QueueSummaryText
+        {
+            get { return queueSummaryText; }
+            private set
+            {
+                queueSummaryText = value ?? "";
+                OnPropertyChanged("QueueSummaryText");
+                OnPropertyChanged("HasQueueSummary");
+            }
+        }
+
+        public bool HasQueueSummary
+        {
+            get { return !string.IsNullOrEmpty(queueSummaryText); }
+        }
+
+        private bool QueueIdle
+        {
+            get { return !IsRunning && !queueRunning; }
+        }
 
         public string SearchCityName
         {
@@ -327,6 +387,7 @@ namespace AeroSceneryNG.UI
                 OnPropertyChanged("SelectedSource");
                 OnPropertyChanged("SourceHint");
                 OnPropertyChanged("NeedsKey");
+                AddToQueueCommand?.RaiseCanExecuteChanged();
                 RefreshEstimates();
                 SourceChanged(this, EventArgs.Empty);
             }
@@ -349,7 +410,15 @@ namespace AeroSceneryNG.UI
         public bool HasSelection
         {
             get { return hasSelection; }
-            private set { if (hasSelection != value) { hasSelection = value; OnPropertyChanged("HasSelection"); } }
+            private set
+            {
+                if (hasSelection != value)
+                {
+                    hasSelection = value;
+                    OnPropertyChanged("HasSelection");
+                    AddToQueueCommand?.RaiseCanExecuteChanged();
+                }
+            }
         }
 
         public string SelectionText
@@ -363,6 +432,12 @@ namespace AeroSceneryNG.UI
         }
 
         public string EstimateText { get; private set; }
+
+        public string EstimateBasisText
+        {
+            get { return estimateBasisText; }
+            private set { estimateBasisText = value ?? ""; OnPropertyChanged("EstimateBasisText"); }
+        }
 
         public string OutputDirectory
         {
@@ -403,7 +478,7 @@ namespace AeroSceneryNG.UI
 
         public bool GenerateElevation
         {
-            get { return generateElevation; }
+            get { return generateElevation && target.SupportsTerrainFeatures(); }
             set { generateElevation = value; settings.GenerateElevation = value; settings.Save(); OnPropertyChanged("GenerateElevation"); }
         }
 
@@ -429,7 +504,7 @@ namespace AeroSceneryNG.UI
 
         public bool GenerateBuildings
         {
-            get { return generateBuildings; }
+            get { return generateBuildings && target.SupportsTerrainFeatures(); }
             set
             {
                 generateBuildings = value;
@@ -646,6 +721,10 @@ namespace AeroSceneryNG.UI
                 OnPropertyChanged("TargetFsg");
                 OnPropertyChanged("TargetBoth");
                 OnPropertyChanged("TargetHint");
+                OnPropertyChanged("SupportsTerrainFeatures");
+                OnPropertyChanged("GenerateElevation");
+                OnPropertyChanged("GenerateBuildings");
+                DownloadBuildingsCommand?.RaiseCanExecuteChanged();
                 ClampZoomsForTarget();
                 RefreshEstimates();
                 _ = RefreshCompletedAsync();
@@ -677,13 +756,19 @@ namespace AeroSceneryNG.UI
                 switch (target)
                 {
                     case SceneryTarget.Fsg:
-                        return Loc.T("手机版 · ETC2 纹理 · 最高 Level 14 / 影像 Z17");
+                        return Loc.T("手机版 · ETC2 纹理 · 最高 Level 14 / 影像 Z17 · 不支持高程/建筑");
                     case SceneryTarget.Both:
-                        return Loc.T("两套文件 · 共用上限 Level 14 / 影像 Z17");
+                        return Loc.T("两套文件 · 共用上限 Level 14 / 影像 Z17 · 高程/建筑仅写入 FS4");
                     default:
                         return Loc.T("电脑版 · DXT1 纹理 · 最高 Level 15 / 影像 Z19");
                 }
             }
+        }
+
+        /// <summary>Elevation and building blocks only apply to the desktop FS4 half.</summary>
+        public bool SupportsTerrainFeatures
+        {
+            get { return target.SupportsTerrainFeatures(); }
         }
 
         public int DownloadThreads
@@ -740,6 +825,7 @@ namespace AeroSceneryNG.UI
 
         private void NotifyResourceUsageChanged()
         {
+            if (IsRunning && resourceUsage.Step != ResourceUsageControl.Steps) fullSpeedRun = false;
             OnPropertyChanged("ResourceStep");
             OnPropertyChanged("ResourceLevelText");
             OnPropertyChanged("ResourceDescription");
@@ -889,6 +975,7 @@ namespace AeroSceneryNG.UI
                 ClearCacheCommand.RaiseCanExecuteChanged();
                 SearchCityCommand.RaiseCanExecuteChanged();
                 ShowConfigCommand.RaiseCanExecuteChanged();
+                RefreshQueueCommands();
             }
         }
 
@@ -1012,6 +1099,10 @@ namespace AeroSceneryNG.UI
         public RelayCommand BrowseOriginalsCommand { get; private set; }
         public RelayCommand SearchCityCommand { get; private set; }
         public RelayCommand DownloadBuildingsCommand { get; private set; }
+        public RelayCommand AddToQueueCommand { get; private set; }
+        public RelayCommand RemoveQueueTaskCommand { get; private set; }
+        public RelayCommand ClearQueueCommand { get; private set; }
+        public RelayCommand StartQueueCommand { get; private set; }
 
         public event EventHandler SourceChanged = delegate { };
         public event EventHandler ThemeChanged = delegate { };
@@ -1049,6 +1140,9 @@ namespace AeroSceneryNG.UI
             RefreshEstimates();
             OnPropertyChanged("SelectionVersion");
             UpdateTaskStatTexts();
+            foreach (QueueTaskItem item in queueTasks) item.Refresh();
+            OnPropertyChanged("QueueCountText");
+            if (HasQueueSummary) UpdateQueueSummaryText();
             if (currentJob != null)
             {
                 TaskInfoText = BuildTaskInfo(currentJob);
@@ -1126,6 +1220,13 @@ namespace AeroSceneryNG.UI
             if (cancellation != null && !cancellation.IsCancellationRequested)
             {
                 cancellation.Cancel();
+            }
+
+            // 队列运行中：由队列循环重跑当前这一项，再继续后续任务。
+            if (queueRunning)
+            {
+                autoRestartRequested = true;
+                return;
             }
 
             // 2. 给系统 1 秒钟时间清理旧线程和通道
@@ -1441,33 +1542,154 @@ namespace AeroSceneryNG.UI
             if (!hasSelection)
             {
                 EstimateText = Loc.T("拖拽地图框选，或单击网格微调");
+                EstimateBasisText = "";
                 OnPropertyChanged("EstimateText");
                 StartCommand.RaiseCanExecuteChanged();
                 return;
             }
 
-            int totalTiles = 0;
             double metresPerPixel = 0;
             List<int> levels = SelectedLevels();
-            totalTiles = TileSelection.Count(selectionCells, levels);
             foreach (var layer in Layers.Where(l => l.IsSelected))
             {
                 metresPerPixel = Math.Max(metresPerPixel, Afs2Grid.MetresPerPixel(layer.Level, selection.CenterLat));
             }
 
-            if (totalTiles == 0)
+            SceneryEstimate estimate = SceneryEstimator.Estimate(selectionCells, levels, selection, target,
+                generateElevation, elevationLevel, outputDirectory, settings);
+
+            if (estimate.Tiles == 0)
             {
                 EstimateText = Loc.T("请至少选择一个级别");
+                EstimateBasisText = "";
+                OnPropertyChanged("EstimateText");
+                StartCommand.RaiseCanExecuteChanged();
+                return;
+            }
+
+            bool benchmarkPending = estimate.FullSpeedSeconds.HasValue || estimate.EncodeSeconds.HasValue
+                ? false
+                : EnsureBenchmark(estimate);
+
+            var parts = new List<string>();
+            if (estimate.Fs4Tiles > 0) parts.Add(Loc.F("FS4 {0}", FormatSize(estimate.Fs4Bytes)));
+            if (estimate.FsgTiles > 0) parts.Add(Loc.F("FSG {0}", FormatSize(estimate.FsgBytes)));
+            if (estimate.ElevationTiles > 0) parts.Add(Loc.F("高程 {0}", FormatSize(estimate.ElevationBytes)));
+            string sizeText = parts.Count > 1
+                ? Loc.F("约 {0}（{1}）", FormatSize(estimate.TotalBytes), string.Join(" + ", parts))
+                : Loc.F("约 {0}", FormatSize(estimate.TotalBytes));
+
+            string timeText;
+            if (estimate.FullSpeedSeconds.HasValue)
+            {
+                timeText = Loc.F(" · 全速约 {0}", FormatDuration(estimate.FullSpeedSeconds.Value));
+            }
+            else if (estimate.EncodeSeconds.HasValue)
+            {
+                timeText = Loc.F(" · 全速编码约 {0}（不含下载）", FormatDuration(estimate.EncodeSeconds.Value));
+            }
+            else if (benchmarkPending)
+            {
+                timeText = Loc.T(" · 全速耗时实测中…");
             }
             else
             {
-                double megabytes = totalTiles * 2.2;
-                string size = megabytes < 10.0 ? megabytes.ToString("F1") + " MB" : megabytes.ToString("F0") + " MB";
-                EstimateText = Loc.F("{0} 个瓦片 · 最细 {1:F1} m/px · 约 {2}", totalTiles, metresPerPixel, size);
+                timeText = Loc.T(" · 全速耗时待实测");
             }
+
+            EstimateText = Loc.F("{0} 个瓦片 · 最细 {1:F1} m/px\n{2}{3}",
+                estimate.Tiles, metresPerPixel, sizeText, timeText);
+            EstimateBasisText = BuildEstimateBasis(estimate, benchmarkPending);
 
             OnPropertyChanged("EstimateText");
             StartCommand.RaiseCanExecuteChanged();
+        }
+
+        private int FullSpeedWorkers()
+        {
+            return settings.WorkerThreads > 0
+                ? Math.Clamp(settings.WorkerThreads, 1, 16)
+                : Math.Max(1, Environment.ProcessorCount);
+        }
+
+        private bool HasValidBenchmark(double rate)
+        {
+            return rate > 0
+                && settings.BenchmarkWorkers == FullSpeedWorkers()
+                && settings.BenchmarkCpuCount == Environment.ProcessorCount;
+        }
+
+        private bool EnsureBenchmark(SceneryEstimate estimate)
+        {
+            if (IsRunning) return false;
+            bool needDxt1 = estimate.Fs4Tiles > 0 && !HasValidBenchmark(settings.BenchmarkDxt1TilesPerSecond);
+            bool needEtc2 = estimate.FsgTiles > 0 && !HasValidBenchmark(settings.BenchmarkEtc2TilesPerSecond);
+            if (!needDxt1 && !needEtc2) return false;
+            if (benchmarkTask != null && !benchmarkTask.IsCompleted) return true;
+
+            int workers = FullSpeedWorkers();
+            string key = (needDxt1 ? "1" : "0") + (needEtc2 ? "1" : "0") + ":" + workers + ":" + Environment.ProcessorCount;
+            if (string.Equals(benchmarkFailedKey, key, StringComparison.Ordinal)) return false;
+
+            benchmarkCts?.Cancel();
+            benchmarkCts = new CancellationTokenSource();
+            benchmarkTask = RunBenchmarkAsync(needDxt1, needEtc2, workers, key, benchmarkCts.Token);
+            return true;
+        }
+
+        private async Task RunBenchmarkAsync(bool needDxt1, bool needEtc2, int workers, string key, CancellationToken ct)
+        {
+            try
+            {
+                EncodingBenchmarkResult result = await EncodingBenchmark.RunAsync(needDxt1, needEtc2, workers, ct);
+                if (ct.IsCancellationRequested) return;
+                if (needDxt1 && result.Dxt1TilesPerSecond > 0) settings.BenchmarkDxt1TilesPerSecond = result.Dxt1TilesPerSecond;
+                if (needEtc2 && result.Etc2TilesPerSecond > 0) settings.BenchmarkEtc2TilesPerSecond = result.Etc2TilesPerSecond;
+                settings.BenchmarkWorkers = workers;
+                settings.BenchmarkCpuCount = Environment.ProcessorCount;
+                settings.Save();
+                benchmarkFailedKey = "";
+            }
+            catch (OperationCanceledException) { }
+            catch { benchmarkFailedKey = key; }
+            finally
+            {
+                benchmarkTask = null;
+            }
+            RefreshEstimates();
+        }
+
+        private string BuildEstimateBasis(SceneryEstimate estimate, bool benchmarkPending)
+        {
+            string size = Loc.F(
+                "大小：本机样本 FS4 {0} 个 / FSG {1} 个 / TTH {2} 个；无样本格式按项目实测参考值估算。",
+                estimate.Dxt1SampleCount, estimate.Etc2SampleCount, estimate.TthSampleCount);
+            string time;
+            if (estimate.FullSpeedSeconds.HasValue)
+            {
+                time = Loc.F("耗时：按本机全速实测 {0:F2} 瓦片/秒估算（含下载与转换，随网络、图源和当时选项变化）。",
+                    estimate.FullSpeedRateUsed);
+            }
+            else if (estimate.EncodeSeconds.HasValue)
+            {
+                time = Loc.F("耗时：按本机全速编码基准 {0:F2} 瓦片/秒（DXT1） / {1:F2} 瓦片/秒（ETC2）估算，不含下载与高程。",
+                    estimate.Dxt1RateUsed, estimate.Etc2RateUsed);
+            }
+            else if (benchmarkPending)
+            {
+                time = Loc.T("耗时：正在本机实测全速编码速度，完成后自动更新。");
+            }
+            else
+            {
+                time = Loc.T("耗时：尚无本机实测数据，开始一次全速生成后会自动记录。");
+            }
+            return size + "\n" + time;
+        }
+
+        private static string FormatDuration(double seconds)
+        {
+            TimeSpan span = TimeSpan.FromSeconds(Math.Max(1, Math.Round(seconds)));
+            return span.TotalHours >= 1 ? span.ToString(@"hh\:mm\:ss") : span.ToString(@"mm\:ss");
         }
 
         private List<int> SelectedLevels()
@@ -1667,6 +1889,288 @@ namespace AeroSceneryNG.UI
             if (chosen != null) OriginalImagesDirectory = chosen;
         }
 
+        /// <summary>Snapshots the current main-window configuration into a new queue task.</summary>
+        private QueueTask CaptureCurrentAsQueueTask()
+        {
+            return new QueueTask
+            {
+                Name = AppSettings.SanitiseName(sceneryName),
+                SourceId = selectedSource != null ? selectedSource.Id : settings.SourceId,
+                North = selection.North,
+                South = selection.South,
+                East = selection.East,
+                West = selection.West,
+                SelectedCells = selectionCells.ToList(),
+                SelectionLevel = gridLevel,
+                Levels = SelectedLevels().ToArray(),
+                LevelZooms = Layers.Where(l => l.ImageZoom > 0).ToDictionary(l => l.Level, l => l.ImageZoom),
+                ImageZoom = useAutoZoom ? -1 : imageZoom,
+                Target = target.ToString().ToLowerInvariant(),
+                OutputDirectory = outputDirectory,
+                SceneryDirectory = sceneryDirectory,
+                FsgDirectory = fsgDirectory,
+                InstallIntoScenery = installIntoScenery,
+                PackageTme = packageTme,
+                GenerateElevation = generateElevation && target.SupportsTerrainFeatures(),
+                ElevationLevel = elevationLevel,
+                GenerateBuildings = generateBuildings && target.SupportsTerrainFeatures(),
+                BuildingsFile = buildingsFile ?? "",
+                SceneryName = AppSettings.SanitiseName(sceneryName),
+                SkipExisting = skipExisting,
+                DownloadThreads = downloadThreads,
+                WorkerThreads = settings.WorkerThreads,
+                SaveOriginalImages = saveOriginalImages,
+                OriginalImagesDirectory = originalImagesDirectory ?? "",
+                EnableImageProcessing = settings.EnableImageProcessing,
+                BrightnessAdjustment = settings.BrightnessAdjustment,
+                ContrastAdjustment = settings.ContrastAdjustment,
+                SaturationAdjustment = settings.SaturationAdjustment,
+                SharpnessAdjustment = settings.SharpnessAdjustment,
+                RedAdjustment = settings.RedAdjustment,
+                GreenAdjustment = settings.GreenAdjustment,
+                BlueAdjustment = settings.BlueAdjustment,
+                WaterTintEnabled = settings.WaterTintEnabled,
+                WaterTintColor = settings.WaterTintColor,
+                WaterTintStrength = settings.WaterTintStrength,
+                PackerType = settings.PackerType,
+                PackerPath = settings.CustomPackerPath ?? ""
+            };
+        }
+
+        private void LoadQueue()
+        {
+            foreach (QueueTask task in QueueTaskStore.Load())
+            {
+                if (string.IsNullOrWhiteSpace(task.Id)) task.Id = Guid.NewGuid().ToString("N");
+                // A task that was running when the app closed never finished; put it back in line.
+                if (task.Status == QueueTask.StatusRunning)
+                {
+                    task.Status = QueueTask.StatusPending;
+                    task.Message = "";
+                }
+                queueTasks.Add(new QueueTaskItem(task));
+            }
+        }
+
+        private void SaveQueue()
+        {
+            QueueTaskStore.Save(queueTasks.Select(i => i.Task));
+        }
+
+        private void RefreshQueueCommands()
+        {
+            AddToQueueCommand?.RaiseCanExecuteChanged();
+            RemoveQueueTaskCommand?.RaiseCanExecuteChanged();
+            ClearQueueCommand?.RaiseCanExecuteChanged();
+            StartQueueCommand?.RaiseCanExecuteChanged();
+        }
+
+        public void AddCurrentSelectionToQueue()
+        {
+            if (!HasSelection || !QueueIdle || selectedSource == null) return;
+            QueueTask task = CaptureCurrentAsQueueTask();
+            queueTasks.Add(new QueueTaskItem(task));
+            SaveQueue();
+            StatusMessage = Loc.F("已加入队列：{0}", task.Name);
+        }
+
+        public void RemoveQueueTask(QueueTaskItem item)
+        {
+            if (item == null || !QueueIdle) return;
+            if (queueTasks.Remove(item)) SaveQueue();
+        }
+
+        public void ClearQueue()
+        {
+            if (!QueueIdle || queueTasks.Count == 0) return;
+            queueTasks.Clear();
+            QueueSummaryText = "";
+            SaveQueue();
+        }
+
+        public async Task RunQueueAsync()
+        {
+            if (!QueueIdle || queueTasks.Count == 0) return;
+            queueRunning = true;
+            queueCancelRequested = false;
+            autoRestartRequested = false;
+            QueueSummaryText = "";
+            RefreshQueueCommands();
+            try
+            {
+                List<QueueTaskItem> snapshot = queueTasks.ToList();
+                foreach (QueueTaskItem item in snapshot)
+                {
+                    item.Task.Status = QueueTask.StatusPending;
+                    item.Task.Message = "";
+                    item.Refresh();
+                }
+                SaveQueue();
+
+                foreach (QueueTaskItem item in snapshot)
+                {
+                    if (queueCancelRequested) break;
+
+                    item.Task.Status = QueueTask.StatusRunning;
+                    item.Refresh();
+                    SaveQueue();
+
+                    string outcome = "失败";
+                    int restartAttempt = 0;
+                    while (true)
+                    {
+                        try
+                        {
+                            SceneryJob job = BuildQueueJob(item.Task);
+                            job.AutoRestartAttempt = restartAttempt;
+                            outcome = await RunJobAsync(job);
+                        }
+                        catch (Exception ex)
+                        {
+                            outcome = "失败";
+                            StatusMessage = Loc.F("生成失败：{0}", ex.Message);
+                            item.Task.Message = ex.Message;
+                        }
+
+                        if (autoRestartRequested)
+                        {
+                            autoRestartRequested = false;
+                            restartAttempt = 1;
+                            await Task.Delay(1000);
+                            continue;
+                        }
+                        break;
+                    }
+
+                    if (outcome == "已完成")
+                    {
+                        item.Task.Status = QueueTask.StatusCompleted;
+                        item.Task.Message = "";
+                    }
+                    else if (outcome == "部分完成")
+                    {
+                        item.Task.Status = QueueTask.StatusPartial;
+                        item.Task.Message = Loc.F("{0} 个区块失败", taskFailed);
+                    }
+                    else if (outcome == "已取消")
+                    {
+                        item.Task.Status = QueueTask.StatusCanceled;
+                        item.Task.Message = "";
+                        queueCancelRequested = true;
+                    }
+                    else
+                    {
+                        item.Task.Status = QueueTask.StatusFailed;
+                        if (string.IsNullOrEmpty(item.Task.Message)) item.Task.Message = StatusMessage;
+                    }
+                    item.Refresh();
+                    SaveQueue();
+                }
+            }
+            finally
+            {
+                queueRunning = false;
+                autoRestartRequested = false;
+                UpdateQueueSummaryText();
+                StatusMessage = QueueSummaryText;
+                IsTaskView = false;
+                RefreshQueueCommands();
+            }
+        }
+
+        private void UpdateQueueSummaryText()
+        {
+            int total = queueTasks.Count;
+            int ok = queueTasks.Count(i => i.Task.Status == QueueTask.StatusCompleted);
+            int partial = queueTasks.Count(i => i.Task.Status == QueueTask.StatusPartial);
+            int failed = queueTasks.Count(i => i.Task.Status == QueueTask.StatusFailed);
+            int canceled = queueTasks.Count(i => i.Task.Status == QueueTask.StatusCanceled);
+            int notRun = queueTasks.Count(i => i.Task.Status == QueueTask.StatusPending || i.Task.Status == QueueTask.StatusRunning);
+
+            var parts = new List<string>();
+            if (ok > 0) parts.Add(Loc.F("成功 {0}", ok));
+            if (partial > 0) parts.Add(Loc.F("部分完成 {0}", partial));
+            if (failed > 0) parts.Add(Loc.F("失败 {0}", failed));
+            if (canceled > 0) parts.Add(Loc.F("已取消 {0}", canceled));
+            if (notRun > 0) parts.Add(Loc.F("未运行 {0}", notRun));
+
+            string summary = Loc.F(queueCancelRequested ? "队列已取消：共 {0} 项（{1}）" : "队列完成：共 {0} 项（{1}）",
+                total, string.Join("，", parts));
+            List<string> incomplete = queueTasks
+                .Where(i => i.Task.Status == QueueTask.StatusFailed || i.Task.Status == QueueTask.StatusPartial)
+                .Select(i => i.Task.Name)
+                .Distinct()
+                .ToList();
+            if (incomplete.Count > 0) summary += " " + Loc.F("未完成：{0}", string.Join("、", incomplete));
+            QueueSummaryText = summary;
+        }
+
+        private SceneryJob BuildQueueJob(QueueTask task)
+        {
+            MapSources.TiandituKey = settings.TiandituKey ?? "";
+            MapSources.MapboxKey = settings.MapboxKey ?? "";
+            MapSource source = MapSources.Get(task.SourceId) ?? Sources.FirstOrDefault();
+            if (source == null) throw new InvalidOperationException(Loc.T("请选择一个图源。"));
+
+            SceneryTarget jobTarget = SceneryTarget.Fs4;
+            Enum.TryParse(task.Target, true, out jobTarget);
+
+            List<int> levels = (task.Levels ?? new int[0])
+                .Where(l => l >= 8 && l <= jobTarget.MaxWrittenLevel())
+                .Distinct().OrderBy(l => l).ToList();
+            if (levels.Count == 0) throw new InvalidOperationException(Loc.T("请至少选择一个 AFS 层级。"));
+
+            string output = string.IsNullOrWhiteSpace(task.OutputDirectory) ? outputDirectory : task.OutputDirectory;
+            if (string.IsNullOrWhiteSpace(output)) throw new InvalidOperationException(Loc.T("请选择输出目录。"));
+
+            return new SceneryJob
+            {
+                Source = source,
+                North = task.North,
+                South = task.South,
+                East = task.East,
+                West = task.West,
+                Levels = levels,
+                LevelZooms = task.LevelZooms != null ? new Dictionary<int, int>(task.LevelZooms) : new Dictionary<int, int>(),
+                SelectedCells = task.SelectedCells != null ? new List<SelectionCell>(task.SelectedCells) : new List<SelectionCell>(),
+                SelectionLevel = task.SelectionLevel,
+                ImageZoom = task.ImageZoom,
+                OutputDirectory = output,
+                SaveOriginalImages = task.SaveOriginalImages,
+                OriginalImagesDirectory = task.OriginalImagesDirectory,
+                Target = jobTarget,
+                InstallIntoScenery = task.InstallIntoScenery,
+                SceneryDirectory = task.SceneryDirectory,
+                FsgDirectory = task.FsgDirectory,
+                PackageTme = task.PackageTme,
+                GenerateElevation = task.GenerateElevation && jobTarget.SupportsTerrainFeatures(),
+                ElevationLevel = task.ElevationLevel,
+                GenerateBuildings = task.GenerateBuildings && jobTarget.SupportsTerrainFeatures(),
+                BuildingsFile = task.BuildingsFile ?? "",
+                SceneryName = AppSettings.SanitiseName(task.SceneryName),
+                SkipExisting = task.SkipExisting,
+                DownloadThreads = task.DownloadThreads,
+                WorkerThreads = task.WorkerThreads,
+                Codec = TtcCodec.Lzham,
+                Tuning = new ImageTuningOptions
+                {
+                    Enabled = task.EnableImageProcessing,
+                    Brightness = task.BrightnessAdjustment,
+                    Contrast = task.ContrastAdjustment,
+                    Saturation = task.SaturationAdjustment,
+                    Sharpness = task.SharpnessAdjustment,
+                    Red = task.RedAdjustment,
+                    Green = task.GreenAdjustment,
+                    Blue = task.BlueAdjustment,
+                    WaterEnabled = task.WaterTintEnabled,
+                    WaterColor = task.WaterTintColor,
+                    WaterStrength = task.WaterTintStrength
+                },
+                PackerType = task.PackerType,
+                PackerPath = task.PackerPath
+            };
+        }
+
         private async Task StartAsync()
         {
             if (!HasSelection || IsRunning) return;
@@ -1741,9 +2245,9 @@ namespace AeroSceneryNG.UI
                 SceneryDirectory = sceneryDirectory,
                 FsgDirectory = fsgDirectory,
                 PackageTme = packageTme,
-                GenerateElevation = generateElevation,
+                GenerateElevation = generateElevation && target.SupportsTerrainFeatures(),
                 ElevationLevel = elevationLevel,
-                GenerateBuildings = generateBuildings,
+                GenerateBuildings = generateBuildings && target.SupportsTerrainFeatures(),
                 BuildingsFile = effectiveBuildings,
                 SceneryName = AppSettings.SanitiseName(sceneryName),
                 SkipExisting = skipExisting,
@@ -1755,7 +2259,15 @@ namespace AeroSceneryNG.UI
                 AutoRestartAttempt = currentJob?.AutoRestartAttempt ?? 0 // 👈 继承之前的重试次数
             };
 
+            await RunJobAsync(job);
+        }
+
+        /// <summary>Runs a prepared job through the shared progress/task-page pipeline. Returns the final task status.</summary>
+        private async Task<string> RunJobAsync(SceneryJob job)
+        {
             currentJob = job;
+            benchmarkCts?.Cancel();
+            fullSpeedRun = resourceUsage.Step == ResourceUsageControl.Steps;
             cancellation = new CancellationTokenSource();
             TaskLogs.Clear();
             taskDownloadedBytes = 0;
@@ -1785,8 +2297,8 @@ namespace AeroSceneryNG.UI
             StatusMessage = Loc.T("开始生成…");
             DetailMessage = "";
             AddTaskLog(Loc.F("开始生成 · {0} · {1}",
-                selectedSource != null ? selectedSource.DisplayName : "—",
-                string.Join(",", SelectedLevels().Select(l => "L" + l))));
+                job.Source != null ? job.Source.DisplayName : "—",
+                string.Join(",", job.Levels.Select(l => "L" + l))));
 
             var reporter = new Progress<SceneryProgress>(p =>
             {
@@ -1824,6 +2336,7 @@ namespace AeroSceneryNG.UI
             try
             {
                 ScenerySummary summary = await builder.RunAsync(job, reporter, cancellation.Token);
+                RecordFullSpeedThroughput(job.Target, summary);
                 ApplyCacheLimit();
                 _ = RefreshCompletedAsync();
                 Progress = 1;
@@ -1866,7 +2379,23 @@ namespace AeroSceneryNG.UI
                 cancellation.Dispose();
                 cancellation = null;
                 StartCommand.RaiseCanExecuteChanged();
+                SceneryEstimator.InvalidateSampleCache();
+                RefreshEstimates();
             }
+            return taskStatus;
+        }
+
+        private void RecordFullSpeedThroughput(SceneryTarget jobTarget, ScenerySummary summary)
+        {
+            if (!fullSpeedRun || summary.Tiles <= 0 || summary.Failed > 0 || summary.Elapsed.TotalSeconds < 0.5) return;
+            double rate = summary.Tiles / summary.Elapsed.TotalSeconds;
+            switch (jobTarget)
+            {
+                case SceneryTarget.Fsg: settings.FullSpeedFsgTilesPerSecond = rate; break;
+                case SceneryTarget.Both: settings.FullSpeedBothTilesPerSecond = rate; break;
+                default: settings.FullSpeedFs4TilesPerSecond = rate; break;
+            }
+            settings.Save();
         }
 
         private static int StageIndex(string stage)
@@ -2004,6 +2533,7 @@ namespace AeroSceneryNG.UI
         {
             settings.Levels = Layers.Where(l => l.IsSelected).Select(l => l.Level).ToArray();
             settings.Save();
+            benchmarkCts?.Cancel();
             Cancel();
             cache.Dispose();
         }

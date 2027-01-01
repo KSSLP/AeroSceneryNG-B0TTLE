@@ -27,6 +27,12 @@ namespace AeroSceneryNG.Core
             return target == SceneryTarget.Fsg || target == SceneryTarget.Both;
         }
 
+        /// <summary>Terrain elevation (.tth) and building blocks are only consumed by desktop FS4.</summary>
+        public static bool SupportsTerrainFeatures(this SceneryTarget target)
+        {
+            return target.WantsFs4();
+        }
+
         public static string DisplayName(this SceneryTarget target)
         {
             switch (target)

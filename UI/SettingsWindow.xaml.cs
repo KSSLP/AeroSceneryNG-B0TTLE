@@ -16,6 +16,11 @@ namespace AeroSceneryNG.UI
             InitializeComponent();
             viewModel = vm;
 
+            // 小屏或高缩放下不要把窗口撑出工作区；内容区可滚动。
+            Rect workArea = SystemParameters.WorkArea;
+            Height = Math.Min(Height, workArea.Height);
+            Width = Math.Min(Width, workArea.Width);
+
             DarkThemeRadio.IsChecked = viewModel.IsDarkTheme;
             LightThemeRadio.IsChecked = !viewModel.IsDarkTheme;
             ChineseRadio.IsChecked = viewModel.Language == Loc.Chinese;
@@ -67,6 +72,23 @@ namespace AeroSceneryNG.UI
         {
             if (!initialized) return;
             viewModel.SetTheme(DarkThemeRadio.IsChecked == true);
+        }
+
+        /// <summary>Switches the visible settings page from the left navigation.</summary>
+        private void Nav_Checked(object sender, RoutedEventArgs e)
+        {
+            if (!initialized || SettingsScroll == null || PageAppearance == null) return;
+            RadioButton radio = sender as RadioButton;
+            if (radio == null) return;
+
+            string tag = radio.Tag as string ?? "";
+            PageAppearance.Visibility = tag == "Appearance" ? Visibility.Visible : Visibility.Collapsed;
+            PageKeys.Visibility = tag == "Keys" ? Visibility.Visible : Visibility.Collapsed;
+            PageImage.Visibility = tag == "Image" ? Visibility.Visible : Visibility.Collapsed;
+            PageBuildings.Visibility = tag == "Buildings" ? Visibility.Visible : Visibility.Collapsed;
+            PageOutput.Visibility = tag == "Output" ? Visibility.Visible : Visibility.Collapsed;
+            PageDirs.Visibility = tag == "Dirs" ? Visibility.Visible : Visibility.Collapsed;
+            SettingsScroll.ScrollToTop();
         }
 
         private void Language_Checked(object sender, RoutedEventArgs e)

@@ -14,10 +14,10 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>2.42.0</Version>
-    <FileVersion>2.42.0.0</FileVersion>
-    <AssemblyVersion>2.42.0.0</AssemblyVersion>
-    <InformationalVersion>B0TTLE-2.42</InformationalVersion>
+    <Version>2027.1.1</Version>
+    <FileVersion>2027.1.1.0</FileVersion>
+    <AssemblyVersion>2027.1.1.0</AssemblyVersion>
+    <InformationalVersion>B0TTLE-20270101</InformationalVersion>
     <Company>AeroScenery NG-B0TTLE</Company>
     <Product>AeroScenery NG-B0TTLE</Product>
     <Description>AeroFly FS4 / FS Global scenery generator</Description>

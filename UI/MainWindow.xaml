@@ -46,7 +46,7 @@
                     <TextBlock Text="NG" Margin="5,0,0,0" VerticalAlignment="Center" FontSize="14" FontWeight="Bold"
                                Foreground="{DynamicResource AccentBrush}"/>
                     <Border Background="{DynamicResource SubtleBrush}" CornerRadius="6" Padding="7,2" Margin="11,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="B0TTLE-2.42" FontSize="10" Foreground="{DynamicResource MutedBrush}"/>
+                        <TextBlock Text="B0TTLE-20270101" FontSize="10" Foreground="{DynamicResource MutedBrush}"/>
                     </Border>
                     <TextBlock Text="{ui:Tr Key='Aerofly FS 4 / FS Global 地景生成器'}" Margin="14,0,0,0" VerticalAlignment="Center"
                                FontSize="11.5" Foreground="{DynamicResource MutedBrush}"/>
@@ -110,28 +110,40 @@
                             </Grid>
                             <Border Style="{StaticResource Card}" Padding="13,11" Margin="0,0,0,16">
                                 <StackPanel>
-                                                                        <!-- 新增：城市搜索框 -->
+                                    <!-- 城市搜索框（跟随主题，带占位提示） -->
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <!-- 加了背景色和前景色，保证文字绝对看得见 -->
-                                        <TextBox Text="{Binding SearchCityName, UpdateSourceTrigger=PropertyChanged}" 
-         Grid.Column="0"
-         Margin="0"
-         Height="32" 
-         VerticalContentAlignment="Center"
-         Padding="8,0"
-         FontSize="12"
-         Foreground="#FFFFFFFF" 
-         Background="#FF2A2F3A" 
-         BorderBrush="#FF38BDF8"
-         BorderThickness="1"
-         CaretBrush="#FFFFFFFF"
-         ToolTip="输入城市名（如：北京、长海县），自动框选"/>
-                                       <Button Grid.Column="1" Content="搜索" Command="{Binding SearchCityCommand}" 
-                                                Style="{StaticResource GhostButton}" Margin="6,0,0,0" Padding="10,0"/>
+                                        <Grid Grid.Column="0">
+                                            <TextBox Style="{StaticResource FlatTextBox}" Text="{Binding SearchCityName, UpdateSourceTrigger=PropertyChanged}"
+                                                     Height="34" Padding="31,0,9,0" VerticalContentAlignment="Center"
+                                                     ToolTip="{ui:Tr Key='输入城市名（如：北京、长海县），自动框选'}"/>
+                                            <Grid Width="13" Height="13" Margin="11,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                  IsHitTestVisible="False">
+                                                <Ellipse Width="9" Height="9" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.5"
+                                                         HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                                                <Line X1="8" Y1="8" X2="12.5" Y2="12.5" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.6"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                            </Grid>
+                                            <TextBlock Text="{ui:Tr Key='搜索城市，如 北京 / 长海县'}" Foreground="{DynamicResource MutedBrush}"
+                                                       FontSize="11.5" Margin="32,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                       IsHitTestVisible="False">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding SearchCityName}" Value="">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                        <Button Grid.Column="1" Content="{ui:Tr Key='搜索'}" Command="{Binding SearchCityCommand}"
+                                                Style="{StaticResource PrimaryButton}" Height="34" Padding="16,0" FontSize="12.5" Margin="6,0,0,0"/>
                                     </Grid>
 
                                     <TextBlock Text="{Binding SelectionText}" FontSize="12" LineHeight="19"
@@ -145,9 +157,15 @@
                                         </StackPanel>
                                     </Grid>
                                     <Grid Margin="0,6,0,0">
-                                        <TextBlock Text="{Binding EstimateText}" FontSize="11" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
-                                        <Button Content="{ui:Tr Key='清除'}" Style="{StaticResource GhostButton}" Padding="9,3" FontSize="11"
-                                                HorizontalAlignment="Right" Command="{Binding ClearSelectionCommand}"/>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding EstimateText}" FontSize="11" Foreground="{DynamicResource AccentBrush}"
+                                                   VerticalAlignment="Top" TextWrapping="Wrap" Margin="0,0,8,0"
+                                                   ToolTip="{Binding EstimateBasisText}"/>
+                                        <Button Grid.Column="1" Content="{ui:Tr Key='清除'}" Style="{StaticResource GhostButton}" Padding="9,3" FontSize="11"
+                                                VerticalAlignment="Top" Command="{Binding ClearSelectionCommand}"/>
                                     </Grid>
                                     <TextBlock Text="{Binding CompletedText}" FontSize="10.5" Foreground="{DynamicResource SuccessBrush}" Margin="0,7,0,0"/>
                                 </StackPanel>
@@ -217,10 +235,10 @@
                                 </UniformGrid>
                             </Border>
                             <TextBlock Text="{Binding TargetHint}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="2,0,0,4"/>
-                            <CheckBox Style="{StaticResource FlatCheck}" Content="{ui:Tr Key='同时生成地形高程（DEM，电脑版）'}" IsChecked="{Binding GenerateElevation}" Margin="2,4,0,0"/>
+                            <CheckBox Style="{StaticResource FlatCheck}" Content="{ui:Tr Key='同时生成地形高程（DEM，电脑版）'}" IsChecked="{Binding GenerateElevation}" IsEnabled="{Binding SupportsTerrainFeatures}" Margin="2,4,0,0"/>
                             <TextBlock Text="{ui:Tr Key='Level 10 默认；L11–L13 为实验高精度。输出到 scenery/elevation，需勾选安装才会复制进游戏'}" Style="{StaticResource Muted}"
                                        FontSize="10" TextWrapping="Wrap" Margin="26,3,0,5"/>
-                            <Grid Margin="24,0,0,8">
+                            <Grid Margin="24,0,0,8" IsEnabled="{Binding SupportsTerrainFeatures}">
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
@@ -232,12 +250,12 @@
                                     <Button Content="−" Style="{StaticResource MiniButton}" Command="{Binding ElevationLevelMinusCommand}" Margin="8,0,0,0"/>
                                     <Button Content="+" Style="{StaticResource MiniButton}" Command="{Binding ElevationLevelPlusCommand}" Margin="3,0,0,0"/>
                                 </StackPanel>
-                                <StackPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,0">
+                                <WrapPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,0">
                                     <CheckBox Content="{ui:Tr Key='建筑体块（Overture/OSM，实验）'}" Style="{StaticResource FlatCheck}"
-                                              IsChecked="{Binding GenerateBuildings}" FontSize="10.5"/>
-                                    <Button Content="{ui:Tr Key='下载建筑数据'}" Style="{StaticResource MiniButton}"
-                                            Command="{Binding DownloadBuildingsCommand}" Margin="8,0,0,0" MinWidth="92"/>
-                                </StackPanel>
+                                              IsChecked="{Binding GenerateBuildings}" FontSize="10.5" Margin="0,0,8,0"/>
+                                    <Button Content="{ui:Tr Key='下载建筑数据'}" Style="{StaticResource GhostButton}" Padding="9,3" FontSize="10.5"
+                                            Command="{Binding DownloadBuildingsCommand}"/>
+                                </WrapPanel>
                                 <TextBlock Grid.Row="2" Text="{Binding BuildingsFile}" Style="{StaticResource Muted}" FontSize="9.5"
                                            TextTrimming="CharacterEllipsis" Margin="0,2,0,0" ToolTip="{Binding BuildingsFile}"/>
                             </Grid>
@@ -339,6 +357,69 @@
 
                             <Button Content="{ui:Tr Key='打开输出目录'}" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,4,0,0"
                                     Command="{Binding OpenOutputCommand}"/>
+
+                            <!-- 5 · task queue -->
+                            <Grid Margin="0,18,0,8">
+                                <TextBlock Text="{ui:Tr Key='5  任务队列'}" Style="{StaticResource SectionLabel}" Margin="0"/>
+                                <TextBlock Text="{Binding QueueCountText}" Style="{StaticResource Muted}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <Border Style="{StaticResource Card}" Padding="12,10">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Button Content="{ui:Tr Key='加入当前选区'}" Style="{StaticResource GhostButton}" Padding="10,5" FontSize="11.5"
+                                                Command="{Binding AddToQueueCommand}"/>
+                                        <Button Grid.Column="1" Content="{ui:Tr Key='清空队列'}" Style="{StaticResource GhostButton}" Padding="10,5" FontSize="11.5" Margin="8,0,0,0"
+                                                Command="{Binding ClearQueueCommand}"/>
+                                    </Grid>
+                                    <ItemsControl ItemsSource="{Binding QueueTasks}" Margin="0,8,0,0">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{DynamicResource SubtleBrush}" CornerRadius="7" Padding="9,7" Margin="0,0,0,6">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0">
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"
+                                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                                <Border Grid.Column="1" Background="{DynamicResource AccentSoftBrush}" CornerRadius="4" Padding="5,1" Margin="7,0,0,0" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding StatusText}" FontSize="9.5" Foreground="{DynamicResource AccentBrush}"/>
+                                                                </Border>
+                                                            </Grid>
+                                                            <TextBlock Text="{Binding DetailText}" Style="{StaticResource Muted}" FontSize="10.5"
+                                                                       TextTrimming="CharacterEllipsis" Margin="0,3,0,0" ToolTip="{Binding DetailText}"/>
+                                                            <TextBlock Text="{Binding Message}" Style="{StaticResource Muted}" FontSize="10"
+                                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Message}" Margin="0,2,0,0"
+                                                                       Visibility="{Binding HasMessage, Converter={StaticResource BoolToVis}}"/>
+                                                        </StackPanel>
+                                                        <Button Grid.Column="1" Content="{ui:Tr Key='删除'}" Style="{StaticResource GhostButton}" Padding="8,3" FontSize="10.5"
+                                                                VerticalAlignment="Center" Margin="8,0,0,0"
+                                                                Command="{Binding DataContext.RemoveQueueTaskCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                CommandParameter="{Binding}"/>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="{ui:Tr Key='队列为空。选好区域与参数后，点击“加入当前选区”。'}" Style="{StaticResource Muted}"
+                                               FontSize="10.5" TextWrapping="Wrap" Margin="0,6,0,2"
+                                               Visibility="{Binding HasNoQueueTasks, Converter={StaticResource BoolToVis}}"/>
+                                    <Button Content="{ui:Tr Key='开始队列'}" Style="{StaticResource PrimaryButton}" Height="36" Margin="0,6,0,0"
+                                            Command="{Binding StartQueueCommand}"/>
+                                    <TextBlock Text="{Binding QueueSummaryText}" Style="{StaticResource Body}" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0"
+                                               Visibility="{Binding HasQueueSummary, Converter={StaticResource BoolToVis}}"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
 
@@ -488,8 +569,18 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </Border.Style>
-                                        <TextBlock Text="1" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource TextBrush}"/>
+                                        <TextBlock Text="1" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding TaskStageIndex}" Value="0">
+                                                            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
                                     </Border>
                                     <TextBlock Text="{ui:Tr Key='准备'}" FontSize="10.5" Margin="0,6,0,0" HorizontalAlignment="Center"
                                                Foreground="{DynamicResource MutedBrush}"/>
@@ -506,8 +597,18 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </Border.Style>
-                                        <TextBlock Text="2" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource TextBrush}"/>
+                                        <TextBlock Text="2" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding TaskStageIndex}" Value="1">
+                                                            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
                                     </Border>
                                     <TextBlock Text="{ui:Tr Key='下载与转换'}" FontSize="10.5" Margin="0,6,0,0" HorizontalAlignment="Center"
                                                Foreground="{DynamicResource MutedBrush}"/>
@@ -524,8 +625,18 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </Border.Style>
-                                        <TextBlock Text="3" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource TextBrush}"/>
+                                        <TextBlock Text="3" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding TaskStageIndex}" Value="2">
+                                                            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
                                     </Border>
                                     <TextBlock Text="{ui:Tr Key='安装与打包'}" FontSize="10.5" Margin="0,6,0,0" HorizontalAlignment="Center"
                                                Foreground="{DynamicResource MutedBrush}"/>
@@ -542,8 +653,18 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </Border.Style>
-                                        <TextBlock Text="✓" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource TextBrush}"/>
+                                        <TextBlock Text="✓" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding TaskStageIndex}" Value="3">
+                                                            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
                                     </Border>
                                     <TextBlock Text="{ui:Tr Key='完成'}" FontSize="10.5" Margin="0,6,0,0" HorizontalAlignment="Center"
                                                Foreground="{DynamicResource MutedBrush}"/>
@@ -603,7 +724,8 @@
                     </Grid>
 
                     <!-- right column -->
-                    <Border Grid.Column="1" Style="{StaticResource Card}" Padding="20,18" VerticalAlignment="Top">
+                    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <Border Style="{StaticResource Card}" Padding="20,18" VerticalAlignment="Top">
                         <StackPanel>
                             <TextBlock Text="{ui:Tr Key='任务信息'}" Style="{StaticResource SectionLabel}" Margin="0,0,0,10"/>
                             <TextBlock Text="{Binding TaskInfoText}" FontSize="11.5" LineHeight="22"
@@ -639,6 +761,7 @@
                                     Command="{Binding ShowConfigCommand}"/>
                         </StackPanel>
                     </Border>
+                    </ScrollViewer>
                 </Grid>
             </Grid>
         </Grid>

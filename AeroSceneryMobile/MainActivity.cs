@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Android.App;
 using Android.Content;
+using ColorStateList = Android.Content.Res.ColorStateList;
 using Android.Graphics;
 using Android.Graphics.Drawables;
 using Android.OS;
@@ -26,6 +27,7 @@ public class MainActivity : Activity
     private readonly Color bg = Color.ParseColor("#0B0E13");
     private readonly Color panel = Color.ParseColor("#11151C");
     private readonly Color card = Color.ParseColor("#161B24");
+    private readonly Color subtle = Color.ParseColor("#1B2230");
     private readonly Color border = Color.ParseColor("#232A36");
     private readonly Color text = Color.ParseColor("#E6E9EF");
     private readonly Color muted = Color.ParseColor("#8A94A6");
@@ -50,6 +52,7 @@ public class MainActivity : Activity
     private Button searchButton;
     private Button providerButton;
     private readonly List<(int Level, CheckBox Box)> levels = new List<(int, CheckBox)>();
+    private AlertDialog advancedDialog;
 
     private MapSource source;
     private List<MapSource> sources;
@@ -148,128 +151,78 @@ public class MainActivity : Activity
     {
         var header = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         header.SetGravity(GravityFlags.CenterVertical);
-        header.SetPadding(Dp(16), 0, Dp(16), 0);
+        header.SetPadding(Dp(16), 0, Dp(12), 0);
         header.SetBackgroundColor(bg);
 
         var logo = MakeText("A", 18, accentDark);
         logo.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
         logo.Gravity = GravityFlags.Center;
-        logo.Background = (Round(accent, 10));
+        logo.Background = RoundGradient(accent, Color.ParseColor("#22D3EE"), 10);
         header.AddView(logo, new LinearLayout.LayoutParams(Dp(34), Dp(34)));
 
-        var title = MakeText("AeroScenery NG", 17, text);
+        var titleStack = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        titleStack.SetPadding(Dp(10), 0, 0, 0);
+        var title = MakeText("AeroScenery NG", 16, text);
         title.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
-        title.SetPadding(Dp(10), 0, 0, 0);
-        header.AddView(title);
+        titleStack.AddView(title);
+        var subtitle = MakeText("FS Global 地景生成", 10, muted);
+        subtitle.SetPadding(0, Dp(1), 0, 0);
+        titleStack.AddView(subtitle);
+        header.AddView(titleStack, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
-        var version = MakeText("B0TTLE-0.18", 10, muted);
-        version.Background = (Round(card, 8));
-        version.SetPadding(Dp(6), Dp(2), Dp(6), Dp(2));
-        var vp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { LeftMargin = Dp(8) };
+        var version = MakeText("B0TTLE-20270101", 10, muted);
+        version.Background = Round(card, 8, false);
+        version.SetPadding(Dp(7), Dp(3), Dp(7), Dp(3));
+        var vp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { RightMargin = Dp(6) };
         header.AddView(version, vp);
-
-        var spacer = new Space(this);
-        header.AddView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
         var settingsBtn = MakeSmallButton("⚙", ShowSettingsDialog);
         settingsBtn.SetTextColor(accent);
+        settingsBtn.ContentDescription = "设置";
         header.AddView(settingsBtn);
-
-        var tag = MakeText("FSG · ETC2 · LZHAM", 10, muted);
-        tag.SetPadding(Dp(8), 0, 0, 0);
-        header.AddView(tag);
         return header;
     }
 
     private View BuildPanel()
     {
         var panelLayout = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        panelLayout.SetPadding(Dp(14), Dp(12), Dp(14), Dp(12));
-        panelLayout.Background = (Round(panel, 20));
+        panelLayout.SetPadding(Dp(16), Dp(8), Dp(16), Dp(12));
+        panelLayout.Background = RoundTop(panel, 22);
+        panelLayout.Elevation = Dp(8);
+
+        var handle = new View(this);
+        handle.Background = Round(Color.ParseColor("#2A3444"), 2, false);
+        panelLayout.AddView(handle, new LinearLayout.LayoutParams(Dp(40), Dp(4))
+        {
+            Gravity = GravityFlags.CenterHorizontal,
+            BottomMargin = Dp(8)
+        });
 
         var row1 = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         row1.SetGravity(GravityFlags.CenterVertical);
         sourceButton = MakeButton(source.Name, false);
+        sourceButton.Gravity = GravityFlags.Left | GravityFlags.CenterVertical;
         sourceButton.Click += (s, e) => CycleSource();
         row1.AddView(sourceButton, new LinearLayout.LayoutParams(0, Dp(42), 1f));
-        var target = MakeText("手机 FSG · 最高 L14", 11, muted);
+        var target = MakeText("手机 FSG · L14", 11, muted);
         target.Gravity = GravityFlags.CenterVertical | GravityFlags.Right;
-        var tp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(42)) { LeftMargin = Dp(10) };
+        var tp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(42)) { LeftMargin = Dp(8) };
         row1.AddView(target, tp);
+
+        var advancedButton = MakeButton("高级", false);
+        advancedButton.Click += (s, e) => ShowAdvancedDialog();
+        row1.AddView(advancedButton, new LinearLayout.LayoutParams(Dp(56), Dp(42)) { LeftMargin = Dp(6) });
         panelLayout.AddView(row1);
-
-        var levelScroll = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false };
-        var levelRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        levelRow.SetPadding(0, Dp(8), 0, Dp(6));
-        for (int level = 9; level <= 14; level++)
-        {
-            int captured = level;
-            var box = new CheckBox(this) { Text = "L" + level, TextSize = 12 };
-            box.SetTextColor(text);
-            box.ButtonTintList = Android.Content.Res.ColorStateList.ValueOf(accent);
-            box.Checked = level >= 12 && level <= 14;
-            box.CheckedChange += (s, e) => UpdateSelectionText();
-            var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(38)) { RightMargin = Dp(4) };
-            levelRow.AddView(box, lp);
-            levels.Add((level, box));
-        }
-        levelScroll.AddView(levelRow);
-        panelLayout.AddView(levelScroll);
-
-        var selRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        selRow.SetGravity(GravityFlags.CenterVertical);
-        selectionText = MakeText("尚未选择区域", 11, muted);
-        selectionText.Gravity = GravityFlags.CenterVertical;
-        selRow.AddView(selectionText, new LinearLayout.LayoutParams(0, Dp(52), 1f));
-
-        selectButton = MakeButton("框选", false);
-        selectButton.Click += (s, e) => ToggleSelect();
-        selRow.AddView(selectButton, new LinearLayout.LayoutParams(Dp(62), Dp(38)));
-
-        var clear = MakeButton("清除", false);
-        clear.Click += (s, e) =>
-        {
-            bounds = default;
-            map.ClearSelection();
-            UpdateSelectionText();
-        };
-        var cp = new LinearLayout.LayoutParams(Dp(62), Dp(38)) { LeftMargin = Dp(6) };
-        selRow.AddView(clear, cp);
-        panelLayout.AddView(selRow);
-
-        // ---- 微调网格（PC 的“降低/提高微调网格”，点按循环 9..14）----
-        var gridRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        gridRow.SetGravity(GravityFlags.CenterVertical);
-        var gridLabel = MakeText("网格 L" + gridLevel + " · 点选/拖拽选格", 11, muted);
-        gridRow.AddView(gridLabel, new LinearLayout.LayoutParams(0, Dp(36), 1f));
-        var gridMinus = MakeButton("粗", false);
-        gridMinus.Click += (s, e) =>
-        {
-            gridLevel = Math.Max(9, gridLevel - 1);
-            gridLabel.Text = "网格 L" + gridLevel + " · 点选/拖拽选格";
-            map.SetGridLevel(gridLevel);
-            UpdateSelectionText();
-        };
-        gridRow.AddView(gridMinus, new LinearLayout.LayoutParams(Dp(52), Dp(36)) { LeftMargin = Dp(6) });
-        var gridPlus = MakeButton("细", false);
-        gridPlus.Click += (s, e) =>
-        {
-            gridLevel = Math.Min(14, gridLevel + 1);
-            gridLabel.Text = "网格 L" + gridLevel + " · 点选/拖拽选格";
-            map.SetGridLevel(gridLevel);
-            UpdateSelectionText();
-        };
-        gridRow.AddView(gridPlus, new LinearLayout.LayoutParams(Dp(52), Dp(36)) { LeftMargin = Dp(6) });
-        panelLayout.AddView(gridRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(2) });
 
         // ---- 城市搜索（PC 已内置：Photon / uapis / 高德边界自动框选）----
         var searchRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         searchRow.SetGravity(GravityFlags.CenterVertical);
-        searchInput = new EditText(this) { Hint = "搜索城市（如：北京 / 上海 / New York）", TextSize = 12 };
+        searchInput = new EditText(this) { Hint = "搜索城市或地区", TextSize = 12 };
         searchInput.SetTextColor(text);
         searchInput.SetHintTextColor(muted);
-        searchInput.SetBackgroundColor(card);
-        searchInput.SetPadding(Dp(10), 0, Dp(10), 0);
+        searchInput.Background = Round(subtle, 10);
+        searchInput.SetPadding(Dp(11), 0, Dp(11), 0);
+        searchInput.SetSingleLine(true);
         searchRow.AddView(searchInput, new LinearLayout.LayoutParams(0, Dp(40), 1f));
 
         providerButton = MakeButton(ProviderName(searchProvider), false);
@@ -279,62 +232,75 @@ public class MainActivity : Activity
             providerButton.Text = ProviderName(searchProvider);
             statusText.Text = "搜索服务：" + ProviderName(searchProvider);
         };
-        var pb = new LinearLayout.LayoutParams(Dp(74), Dp(38)) { LeftMargin = Dp(6) };
+        var pb = new LinearLayout.LayoutParams(Dp(68), Dp(40)) { LeftMargin = Dp(6) };
         searchRow.AddView(providerButton, pb);
 
         searchButton = MakeButton("搜索", true);
         searchButton.Click += async (s, e) => await SearchCityAsync();
-        var sb2 = new LinearLayout.LayoutParams(Dp(62), Dp(38)) { LeftMargin = Dp(6) };
+        var sb2 = new LinearLayout.LayoutParams(Dp(58), Dp(40)) { LeftMargin = Dp(6) };
         searchRow.AddView(searchButton, sb2);
-        panelLayout.AddView(searchRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(2) });
+        panelLayout.AddView(searchRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(8) });
 
-        // ---- 影像细节（PC 的统一 ZL 控件；-1 = 自动 Level+3）----
-        var detailRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        detailRow.SetGravity(GravityFlags.CenterVertical);
-        var detailLabel = MakeText("影像细节", 12, muted);
-        detailRow.AddView(detailLabel);
-        zoomButton = MakeButton(ImageZoomText(), false);
-        zoomButton.Click += (s, e) =>
-        {
-            imageZoom = imageZoom < 0 ? 10 : (imageZoom >= 17 ? -1 : imageZoom + 1);
-            zoomButton.Text = ImageZoomText();
-            statusText.Text = imageZoom < 0 ? "影像细节：自动（Level + 3）" : "影像细节：统一 Z" + imageZoom;
-        };
-        var zb = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(36)) { LeftMargin = Dp(8) };
-        detailRow.AddView(zoomButton, zb);
-        var zipHint = MakeText("自动 = 各级 Level + 3", 10, muted);
-        zipHint.Gravity = GravityFlags.CenterVertical | GravityFlags.Right;
-        var zhp = new LinearLayout.LayoutParams(0, Dp(36), 1f) { LeftMargin = Dp(8) };
-        detailRow.AddView(zipHint, zhp);
-        panelLayout.AddView(detailRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(2) });
+        var selectionCard = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        selectionCard.SetGravity(GravityFlags.CenterVertical);
+        selectionCard.SetPadding(Dp(10), Dp(5), Dp(6), Dp(5));
+        selectionCard.Background = Round(subtle, 12);
+        selectionText = MakeText("尚未选择区域", 11, muted);
+        selectionText.Gravity = GravityFlags.CenterVertical;
+        selectionCard.AddView(selectionText, new LinearLayout.LayoutParams(0, Dp(56), 1f));
 
-        // ---- 资源占用滑块（运行中可实时调低，腾出设备资源做别的事）----
-        var resourceRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        resourceRow.SetGravity(GravityFlags.CenterVertical);
-        resourceRow.AddView(MakeText("资源", 11, muted), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
-        resourceBar = new SeekBar(this) { Max = ResourceUsageControl.Steps, Progress = resourceUsage.Step };
-        resourceBar.ProgressTintList = Android.Content.Res.ColorStateList.ValueOf(accent);
-        resourceBar.ProgressChanged += (s, e) =>
+        selectButton = MakeButton("框选", false);
+        selectButton.Click += (s, e) => ToggleSelect();
+        selectionCard.AddView(selectButton, new LinearLayout.LayoutParams(Dp(60), Dp(38)));
+
+        var clear = MakeButton("清除", false);
+        clear.Click += (s, e) =>
         {
-            if (!e.FromUser) return;
-            resourceUsage.SetStep(e.Progress);
-            UpdateResourceTexts();
-            statusText.Text = "资源占用：" + ResourceUsageControl.Label(e.Progress);
+            bounds = default;
+            map.ClearSelection();
+            UpdateSelectionText();
         };
-        resourceRow.AddView(resourceBar, new LinearLayout.LayoutParams(0, Dp(34), 1f) { LeftMargin = Dp(6), RightMargin = Dp(4) });
-        resourceValueText = MakeText("", 11, accent);
-        resourceValueText.Gravity = GravityFlags.CenterVertical | GravityFlags.Right;
-        resourceRow.AddView(resourceValueText, new LinearLayout.LayoutParams(Dp(64), ViewGroup.LayoutParams.WrapContent));
-        panelLayout.AddView(resourceRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(2) });
-        resourceDescText = MakeText("", 10, muted);
-        panelLayout.AddView(resourceDescText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+        var cp = new LinearLayout.LayoutParams(Dp(60), Dp(38)) { LeftMargin = Dp(6) };
+        selectionCard.AddView(clear, cp);
+        panelLayout.AddView(selectionCard, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(8) });
+
+        var levelHeader = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        levelHeader.SetGravity(GravityFlags.CenterVertical);
+        levelHeader.AddView(MakeText("输出级别", 11, muted), new LinearLayout.LayoutParams(0, Dp(20), 1f));
+        levelHeader.AddView(MakeText("L9 – L14", 10, muted));
+        panelLayout.AddView(levelHeader, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(10) });
+
+        var levelScroll = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false };
+        var levelRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        levelRow.SetPadding(0, Dp(4), 0, Dp(2));
+        for (int level = 9; level <= 14; level++)
+        {
+            var box = new CheckBox(this) { Text = "L" + level, TextSize = 12 };
+            box.SetTextColor(new ColorStateList(
+                new[] { new[] { Android.Resource.Attribute.StateChecked }, Array.Empty<int>() },
+                new[] { accent.ToArgb(), text.ToArgb() }));
+            box.Background = LevelChipBackground();
+            box.SetButtonDrawable((Drawable)null);
+            box.Gravity = GravityFlags.Center;
+            box.SetSingleLine(true);
+            box.SetPadding(Dp(12), 0, Dp(12), 0);
+            box.Checked = level >= 12 && level <= 14;
+            box.CheckedChange += (s, e) => UpdateSelectionText();
+            var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(34)) { RightMargin = Dp(6) };
+            levelRow.AddView(box, lp);
+            levels.Add((level, box));
+        }
+        levelScroll.AddView(levelRow);
+        panelLayout.AddView(levelScroll);
 
         progress = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyleHorizontal) { Max = 1000, Progress = 0 };
-        progress.ProgressTintList = Android.Content.Res.ColorStateList.ValueOf(accent);
-        panelLayout.AddView(progress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(4)));
+        progress.ProgressTintList = ColorStateList.ValueOf(accent);
+        progress.ProgressBackgroundTintList = ColorStateList.ValueOf(Color.ParseColor("#263141"));
+        panelLayout.AddView(progress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(4)) { TopMargin = Dp(8) });
 
         statusText = MakeText("选择一个区域，勾选输出级别，然后开始生成。", 11, muted);
-        statusText.SetPadding(0, Dp(5), 0, Dp(8));
+        statusText.SetPadding(0, Dp(5), 0, Dp(6));
+        statusText.SetMinHeight(Dp(32));
         panelLayout.AddView(statusText);
 
         var actionRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
@@ -353,6 +319,98 @@ public class MainActivity : Activity
         return panelLayout;
     }
 
+    private void ShowAdvancedDialog()
+    {
+        if (advancedDialog == null)
+            advancedDialog = BuildAdvancedDialog();
+        advancedDialog.Show();
+    }
+
+    private AlertDialog BuildAdvancedDialog()
+    {
+        var scroll = new ScrollView(this);
+        scroll.SetBackgroundColor(bg);
+        var container = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        container.SetPadding(Dp(18), Dp(6), Dp(18), Dp(8));
+        container.SetBackgroundColor(bg);
+
+        // ---- 微调网格（PC 的“降低/提高微调网格”，点按循环 9..14）----
+        container.AddView(SectionLabel("微调网格"));
+        var gridRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        gridRow.SetGravity(GravityFlags.CenterVertical);
+        var gridLabel = MakeText("网格 L" + gridLevel + " · 点选/拖拽选格", 12, text);
+        gridRow.AddView(gridLabel, new LinearLayout.LayoutParams(0, Dp(40), 1f));
+        var gridMinus = MakeButton("粗", false);
+        gridMinus.Click += (s, e) =>
+        {
+            gridLevel = Math.Max(9, gridLevel - 1);
+            gridLabel.Text = "网格 L" + gridLevel + " · 点选/拖拽选格";
+            map.SetGridLevel(gridLevel);
+            UpdateSelectionText();
+        };
+        gridRow.AddView(gridMinus, new LinearLayout.LayoutParams(Dp(54), Dp(38)) { LeftMargin = Dp(6) });
+        var gridPlus = MakeButton("细", false);
+        gridPlus.Click += (s, e) =>
+        {
+            gridLevel = Math.Min(14, gridLevel + 1);
+            gridLabel.Text = "网格 L" + gridLevel + " · 点选/拖拽选格";
+            map.SetGridLevel(gridLevel);
+            UpdateSelectionText();
+        };
+        gridRow.AddView(gridPlus, new LinearLayout.LayoutParams(Dp(54), Dp(38)) { LeftMargin = Dp(6) });
+        container.AddView(gridRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(2) });
+
+        // ---- 影像细节（PC 的统一 ZL 控件；-1 = 自动 Level+3）----
+        container.AddView(SectionLabel("影像细节"));
+        var detailRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        detailRow.SetGravity(GravityFlags.CenterVertical);
+        detailRow.AddView(MakeText("统一影像细节", 12, text), new LinearLayout.LayoutParams(0, Dp(40), 1f));
+        zoomButton = MakeButton(ImageZoomText(), false);
+        zoomButton.Click += (s, e) =>
+        {
+            imageZoom = imageZoom < 0 ? 10 : (imageZoom >= 17 ? -1 : imageZoom + 1);
+            zoomButton.Text = ImageZoomText();
+            statusText.Text = imageZoom < 0 ? "影像细节：自动（Level + 3）" : "影像细节：统一 Z" + imageZoom;
+        };
+        detailRow.AddView(zoomButton, new LinearLayout.LayoutParams(Dp(64), Dp(38)) { LeftMargin = Dp(6) });
+        container.AddView(detailRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(2) });
+        var zipHint = MakeText("自动 = 各级 Level + 3", 10, muted);
+        zipHint.SetPadding(0, Dp(3), 0, 0);
+        container.AddView(zipHint);
+
+        // ---- 资源占用滑块（运行中可实时调低，腾出设备资源做别的事）----
+        container.AddView(SectionLabel("系统资源"));
+        var resourceRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        resourceRow.SetGravity(GravityFlags.CenterVertical);
+        resourceRow.AddView(MakeText("资源占用", 12, text), new LinearLayout.LayoutParams(Dp(68), ViewGroup.LayoutParams.WrapContent));
+        resourceBar = new SeekBar(this) { Max = ResourceUsageControl.Steps, Progress = resourceUsage.Step };
+        resourceBar.ProgressTintList = ColorStateList.ValueOf(accent);
+        resourceBar.ThumbTintList = ColorStateList.ValueOf(accent);
+        resourceBar.ProgressBackgroundTintList = ColorStateList.ValueOf(Color.ParseColor("#263141"));
+        resourceBar.ProgressChanged += (s, e) =>
+        {
+            if (!e.FromUser) return;
+            resourceUsage.SetStep(e.Progress);
+            UpdateResourceTexts();
+            statusText.Text = "资源占用：" + ResourceUsageControl.Label(e.Progress);
+        };
+        resourceRow.AddView(resourceBar, new LinearLayout.LayoutParams(0, Dp(38), 1f) { LeftMargin = Dp(4), RightMargin = Dp(4) });
+        resourceValueText = MakeText(ResourceUsageControl.Label(resourceUsage.Step), 11, accent);
+        resourceValueText.Gravity = GravityFlags.CenterVertical | GravityFlags.Right;
+        resourceRow.AddView(resourceValueText, new LinearLayout.LayoutParams(Dp(68), ViewGroup.LayoutParams.WrapContent));
+        container.AddView(resourceRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(2) });
+        resourceDescText = MakeText(ResourceUsageControl.Description(resourceUsage.Step), 10, muted);
+        resourceDescText.SetPadding(0, Dp(2), 0, 0);
+        container.AddView(resourceDescText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
+        scroll.AddView(container);
+        return new AlertDialog.Builder(this)
+            .SetTitle("高级选项")
+            .SetView(scroll)
+            .SetPositiveButton("完成", (s, e) => { })
+            .Create();
+    }
+
     private static string ProviderName(int provider) => provider switch
     {
         1 => "高德",
@@ -364,7 +422,10 @@ public class MainActivity : Activity
 
     private void UpdateSourceButtonText() => sourceButton.Text = source.Name + (source.RequiresKey ? " ⚠" : "");
 
-    private void UpdateZoomButtonText() => zoomButton.Text = ImageZoomText();
+    private void UpdateZoomButtonText()
+    {
+        if (zoomButton != null) zoomButton.Text = ImageZoomText();
+    }
 
     private void UpdateResourceTexts()
     {
@@ -579,39 +640,47 @@ public class MainActivity : Activity
     private void ShowSettingsDialog()
     {
         var scroll = new ScrollView(this);
+        scroll.SetBackgroundColor(bg);
         var container = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        container.SetPadding(Dp(20), Dp(10), Dp(20), Dp(10));
+        container.SetPadding(Dp(16), Dp(8), Dp(16), Dp(8));
+        container.SetBackgroundColor(bg);
 
-        container.AddView(SectionLabel("密钥"));
+        var keys = AddSettingsCard(container, "密钥");
+        var keysHint = MakeText("只保存在本机；需要密钥的图源和搜索服务才会使用。", 10.5f, muted);
+        keysHint.SetPadding(0, 0, 0, Dp(4));
+        keys.AddView(keysHint);
+        var tianditu = AddEdit(keys, "天地图密钥（tianditu.gov.cn 免费注册）", TiandituKey());
+        var mapbox = AddEdit(keys, "Mapbox 访问令牌（可选）", MapboxKey());
+        var amap = AddEdit(keys, "高德 API Key（自动框选用）", AmapKey());
 
-        var tianditu = AddEdit(container, "天地图密钥（tianditu.gov.cn 免费注册）", TiandituKey());
-        var mapbox = AddEdit(container, "Mapbox 访问令牌（可选）", MapboxKey());
-        var amap = AddEdit(container, "高德 API Key（自动框选用）", AmapKey());
+        var image = AddSettingsCard(container, "影像处理");
+        var imageHint = MakeText("对每张 2048×2048 影像调色；关闭时完全保留原始影像。", 10.5f, muted);
+        imageHint.SetPadding(0, 0, 0, Dp(2));
+        image.AddView(imageHint);
+        var tuneOn = AddCheck(image, "启用影像处理", tuningEnabled);
+        var brightnessBar = AddSlider(image, "亮度", brightness, -100, 100);
+        var contrastBar = AddSlider(image, "对比度", contrast, -100, 100);
+        var saturationBar = AddSlider(image, "饱和度", saturation, -100, 100);
+        var sharpnessBar = AddSlider(image, "锐度", sharpness, 0, 100);
+        var redBar = AddSlider(image, "红通道", redTune, -100, 100);
+        var greenBar = AddSlider(image, "绿通道", greenTune, -100, 100);
+        var blueBar = AddSlider(image, "蓝通道", blueTune, -100, 100);
+        var waterOn = AddCheck(image, "水面颜色统一（近似，会误判蓝色屋顶）", waterEnabled);
+        var waterColorEdit = AddEdit(image, "水面目标颜色 #RRGGBB", waterColor);
+        var waterStrengthBar = AddSlider(image, "水面统一强度", waterStrength, 0, 100);
 
-        container.AddView(SectionLabel("影像处理（对每张 2048×2048 影像调色）"));
-        var tuneOn = AddCheck(container, "启用影像处理", tuningEnabled);
-        var brightnessBar = AddSlider(container, "亮度", brightness, -100, 100);
-        var contrastBar = AddSlider(container, "对比度", contrast, -100, 100);
-        var saturationBar = AddSlider(container, "饱和度", saturation, -100, 100);
-        var sharpnessBar = AddSlider(container, "锐度", sharpness, 0, 100);
-        var redBar = AddSlider(container, "红通道", redTune, -100, 100);
-        var greenBar = AddSlider(container, "绿通道", greenTune, -100, 100);
-        var blueBar = AddSlider(container, "蓝通道", blueTune, -100, 100);
-        var waterOn = AddCheck(container, "水面颜色统一（近似，会误判蓝色屋顶）", waterEnabled);
-        var waterColorEdit = AddEdit(container, "水面目标颜色 #RRGGBB", waterColor);
-        var waterStrengthBar = AddSlider(container, "水面统一强度", waterStrength, 0, 100);
-
-        container.AddView(SectionLabel("建筑体块（Overture/OSM，实验）"));
-        var buildingsOn = AddCheck(container, "把建筑体块画进影像（近似 2.5D，非高程）", generateBuildings);
-        var buildingsFileEdit = AddEdit(container, "本地建筑轮廓 JSON（可选，留空在线下载：优先 Overture Maps，回退 Overpass）", buildingsFile);
+        var buildings = AddSettingsCard(container, "建筑体块（Overture / OSM，实验）");
+        var buildingsOn = AddCheck(buildings, "把建筑体块画进影像（近似 2.5D，非高程）", generateBuildings);
+        var buildingsFileEdit = AddEdit(buildings, "本地建筑轮廓 JSON（留空则在线下载）", buildingsFile);
         var chooseBuildings = MakeButton("选择文件", false);
         chooseBuildings.Click += (s, e) => PickBuildingsFile(buildingsFileEdit);
-        container.AddView(chooseBuildings, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(40)) { TopMargin = Dp(4) });
+        buildings.AddView(chooseBuildings, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(40)) { TopMargin = Dp(4) });
 
-        container.AddView(SectionLabel("附加输出"));
-        var saveOriginalsCheck = AddCheck(container, "同时保存未处理原图（PNG，24 位 RGB）", saveOriginals);
-        var nameEdit = AddEdit(container, "地景名称", sceneryName);
+        var output = AddSettingsCard(container, "附加输出与缓存");
+        var saveOriginalsCheck = AddCheck(output, "同时保存未处理原图（PNG，24 位 RGB）", saveOriginals);
+        var nameEdit = AddEdit(output, "地景名称", sceneryName);
         var cacheRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        cacheRow.SetGravity(GravityFlags.CenterVertical);
         var cacheText = MakeText(string.Format("缓存：{0:F0} MB（上限 {1} MB）", cache.CacheSizeBytes() / 1048576.0, cacheLimitMb <= 0 ? "不限" : cacheLimitMb.ToString()), 11, muted);
         var clearCache = MakeButton("清空缓存", false);
         clearCache.Click += (s, e) =>
@@ -621,9 +690,9 @@ public class MainActivity : Activity
         };
         cacheRow.AddView(cacheText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
         cacheRow.AddView(clearCache, new LinearLayout.LayoutParams(Dp(96), Dp(40)));
-        container.AddView(cacheRow);
+        output.AddView(cacheRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(6), BottomMargin = Dp(4) });
 
-        var limitEdit = AddEdit(container, "缓存上限（MB，0 = 不限，超过自动清理最旧瓦片）", cacheLimitMb.ToString());
+        var limitEdit = AddEdit(output, "缓存上限（MB，0 = 不限，超过自动清理最旧瓦片）", cacheLimitMb.ToString());
 
         scroll.AddView(container);
 
@@ -658,6 +727,19 @@ public class MainActivity : Activity
         dialog.Show();
     }
 
+    private LinearLayout AddSettingsCard(LinearLayout parent, string title)
+    {
+        var cardView = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        cardView.SetPadding(Dp(14), Dp(12), Dp(14), Dp(10));
+        cardView.Background = Round(card, 14);
+        parent.AddView(cardView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { BottomMargin = Dp(12) });
+        var heading = MakeText(title, 12, accent);
+        heading.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
+        heading.SetPadding(0, 0, 0, Dp(4));
+        cardView.AddView(heading);
+        return cardView;
+    }
+
     private TextView SectionLabel(string text)
     {
         var label = MakeText(text, 12, accent);
@@ -668,21 +750,23 @@ public class MainActivity : Activity
 
     private EditText AddEdit(LinearLayout container, string hint, string value)
     {
-        var edit = new EditText(this) { Hint = hint, Text = value ?? "", TextSize = 12 };
+        var edit = new EditText(this) { Hint = hint, Text = value ?? "", TextSize = 12.5f };
         edit.SetTextColor(text);
         edit.SetHintTextColor(muted);
-        edit.SetBackgroundColor(card);
-        edit.SetPadding(Dp(10), Dp(6), Dp(10), Dp(6));
+        edit.Background = Round(subtle, 10);
+        edit.SetPadding(Dp(12), Dp(6), Dp(12), Dp(6));
+        edit.SetSingleLine(true);
         container.AddView(edit, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(46)) { TopMargin = Dp(4) });
         return edit;
     }
 
     private CheckBox AddCheck(LinearLayout container, string label, bool checkedValue)
     {
-        var box = new CheckBox(this) { Text = label, TextSize = 12, Checked = checkedValue };
+        var box = new CheckBox(this) { Text = label, TextSize = 12.5f, Checked = checkedValue };
         box.SetTextColor(text);
-        box.ButtonTintList = Android.Content.Res.ColorStateList.ValueOf(accent);
-        container.AddView(box, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(42)));
+        box.ButtonTintList = ColorStateList.ValueOf(accent);
+        box.SetPadding(Dp(2), 0, 0, 0);
+        container.AddView(box, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(42)) { TopMargin = Dp(2) });
         return box;
     }
 
@@ -692,10 +776,20 @@ public class MainActivity : Activity
         var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         row.SetGravity(GravityFlags.CenterVertical);
         var name = MakeText(label, 12, text);
-        row.AddView(name, new LinearLayout.LayoutParams(Dp(92), ViewGroup.LayoutParams.WrapContent));
+        row.AddView(name, new LinearLayout.LayoutParams(Dp(78), ViewGroup.LayoutParams.WrapContent));
         var bar = new SeekBar(this) { Max = max - min, Progress = Math.Clamp(value - min, 0, max - min) };
-        row.AddView(bar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 1f));
-        container.AddView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(42)));
+        bar.ProgressTintList = ColorStateList.ValueOf(accent);
+        bar.ThumbTintList = ColorStateList.ValueOf(accent);
+        bar.ProgressBackgroundTintList = ColorStateList.ValueOf(Color.ParseColor("#263141"));
+        row.AddView(bar, new LinearLayout.LayoutParams(0, Dp(38), 1f));
+        var valueText = MakeText(value.ToString(), 11, accent);
+        valueText.Gravity = GravityFlags.CenterVertical | GravityFlags.Right;
+        row.AddView(valueText, new LinearLayout.LayoutParams(Dp(36), ViewGroup.LayoutParams.WrapContent));
+        bar.ProgressChanged += (s, e) =>
+        {
+            if (e.FromUser) valueText.Text = (e.Progress + min).ToString();
+        };
+        container.AddView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(44)) { TopMargin = Dp(2) });
         return bar;
     }
 
@@ -1036,32 +1130,102 @@ public class MainActivity : Activity
 
     private Button MakeButton(string value, bool primary)
     {
-        var button = new Button(this) { Text = value, };
+        var button = new Button(this) { Text = value };
+        button.SetAllCaps(false);
         button.SetTextSize(Android.Util.ComplexUnitType.Sp, 13);
-        button.SetTextColor(primary ? accentDark : text);
-        button.Background = (Round(primary ? accent : card, 12));
+        button.SetTextColor(ButtonTextColors(primary ? accentDark : text, Color.ParseColor("#5B6677")));
+        button.Background = ButtonBackground(
+            primary ? accent : subtle,
+            primary ? Color.ParseColor("#0EA5E9") : Color.ParseColor("#222B38"),
+            Color.ParseColor("#1A222E"),
+            11, !primary);
         button.StateListAnimator = null;
+        button.Gravity = GravityFlags.Center;
         button.SetPadding(Dp(12), 0, Dp(12), 0);
+        button.SetMinHeight(0);
+        button.SetMinWidth(0);
         return button;
     }
 
     private Button MakeSmallButton(string value, Action action)
     {
-        var button = new Button(this) { Text = value, };
+        var button = new Button(this) { Text = value };
+        button.SetAllCaps(false);
         button.SetTextSize(Android.Util.ComplexUnitType.Sp, 18);
         button.SetTextColor(text);
-        button.Background = (Round(Color.ParseColor("#DD11151C"), 12));
+        button.Background = ButtonBackground(
+            Color.ParseColor("#E611151C"),
+            Color.ParseColor("#222B38"),
+            Color.ParseColor("#141A23"),
+            12, true);
         button.StateListAnimator = null;
+        button.Gravity = GravityFlags.Center;
+        button.SetPadding(0, 0, 0, 0);
+        button.SetMinHeight(0);
+        button.SetMinWidth(0);
         button.Click += (s, e) => action();
         button.LayoutParameters = new LinearLayout.LayoutParams(Dp(44), Dp(44));
         return button;
     }
 
-    private GradientDrawable Round(Color color, int radiusDp)
+    private ColorStateList ButtonTextColors(Color normal, Color disabled)
+    {
+        return new ColorStateList(
+            new[] { new[] { Android.Resource.Attribute.StateEnabled }, Array.Empty<int>() },
+            new[] { normal.ToArgb(), disabled.ToArgb() });
+    }
+
+    private Drawable ButtonBackground(Color normal, Color pressed, Color disabled, int radiusDp, bool withBorder)
+    {
+        var states = new StateListDrawable();
+        states.AddState(new[] { Android.Resource.Attribute.StatePressed }, Round(pressed, radiusDp, withBorder));
+        states.AddState(new[] { Android.Resource.Attribute.StateEnabled }, Round(normal, radiusDp, withBorder));
+        states.AddState(Array.Empty<int>(), Round(disabled, radiusDp, false));
+        return states;
+    }
+
+    private Drawable LevelChipBackground()
+    {
+        var states = new StateListDrawable();
+        states.AddState(new[] { Android.Resource.Attribute.StateChecked }, RoundAccent(Color.ParseColor("#15364B"), 10));
+        states.AddState(new[] { Android.Resource.Attribute.StateEnabled }, Round(subtle, 10));
+        states.AddState(Array.Empty<int>(), Round(Color.ParseColor("#141A23"), 10, false));
+        return states;
+    }
+
+    private GradientDrawable Round(Color color, int radiusDp) => Round(color, radiusDp, true);
+
+    private GradientDrawable Round(Color color, int radiusDp, bool withBorder)
     {
         var drawable = new GradientDrawable();
         drawable.SetColor(color);
         drawable.SetCornerRadius(Dp(radiusDp));
+        if (withBorder) drawable.SetStroke(Dp(1), border);
+        return drawable;
+    }
+
+    private GradientDrawable RoundAccent(Color color, int radiusDp)
+    {
+        var drawable = new GradientDrawable();
+        drawable.SetColor(color);
+        drawable.SetCornerRadius(Dp(radiusDp));
+        drawable.SetStroke(Dp(1), accent);
+        return drawable;
+    }
+
+    private GradientDrawable RoundGradient(Color start, Color end, int radiusDp)
+    {
+        var drawable = new GradientDrawable(GradientDrawable.Orientation.TlBr, new[] { start.ToArgb(), end.ToArgb() });
+        drawable.SetCornerRadius(Dp(radiusDp));
+        return drawable;
+    }
+
+    private GradientDrawable RoundTop(Color color, int radiusDp)
+    {
+        var drawable = new GradientDrawable();
+        drawable.SetColor(color);
+        float radius = Dp(radiusDp);
+        drawable.SetCornerRadii(new[] { radius, radius, radius, radius, 0f, 0f, 0f, 0f });
         drawable.SetStroke(Dp(1), border);
         return drawable;
     }

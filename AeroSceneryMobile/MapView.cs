@@ -37,7 +37,7 @@ public sealed class MapView : View
     private readonly Paint cellStroke = new Paint { Color = Color.ParseColor("#FF38BDF8"), StrokeWidth = 3, AntiAlias = true };
     private readonly Paint dragFill = new Paint { Color = Color.ParseColor("#3338BDF8") };
     private readonly Paint dragStroke = new Paint { Color = Color.ParseColor("#FF38BDF8"), StrokeWidth = 4, AntiAlias = true };
-    private readonly Paint smallTextPaint = new Paint { Color = Color.ParseColor("#8A94A6"), TextSize = 22, AntiAlias = true };
+    private readonly Paint smallTextPaint = new Paint { Color = Color.ParseColor("#D5DCE8"), AntiAlias = true };
     private readonly Dictionary<string, Bitmap> tiles = new Dictionary<string, Bitmap>();
     private readonly HashSet<string> loading = new HashSet<string>();
     private readonly SemaphoreSlim slots = new SemaphoreSlim(6, 6);
@@ -70,6 +70,8 @@ public sealed class MapView : View
         SetBackgroundColor(Color.ParseColor("#0B0E13"));
         // Software canvas is the most reliable path for many small bitmaps on all OEM GPUs.
         SetLayerType(LayerType.Software, null);
+        smallTextPaint.TextSize = 11.5f * Resources.DisplayMetrics.ScaledDensity;
+        smallTextPaint.SetShadowLayer(3f * Resources.DisplayMetrics.Density, 0, 1f * Resources.DisplayMetrics.Density, Color.ParseColor("#CC000000"));
         selectionStroke.SetStyle(Paint.Style.Stroke);
         tileGridPaint.SetStyle(Paint.Style.Stroke);
         cellStroke.SetStyle(Paint.Style.Stroke);
@@ -274,9 +276,16 @@ public sealed class MapView : View
             canvas.DrawRect(rect, dragStroke);
         }
 
-        string label = "Z" + zoom + "  " + (selectMode ? "点选网格格 · 拖拽选多个格" : "拖动平移 · 双指缩放") + "  tiles=" + tiles.Count;
-        canvas.DrawText(label, 24, Height - 24, smallTextPaint);
-        canvas.DrawText("Esri / AeroScenery", Width - 230, Height - 24, smallTextPaint);
+        int pad = (int)Math.Round(12 * Resources.DisplayMetrics.Density);
+        float baseline = Height - pad;
+        string label = "Z" + zoom + (selectMode ? " · 框选模式" : " · 拖动平移");
+        canvas.DrawText(label, pad, baseline, smallTextPaint);
+
+        // 标注当前图源；窄屏时优先保证缩放/模式提示完整显示。
+        string credit = source.Name ?? "";
+        float labelEnd = pad + smallTextPaint.MeasureText(label);
+        if (credit.Length > 0 && labelEnd + pad + smallTextPaint.MeasureText(credit) <= Width)
+            canvas.DrawText(credit, Width - pad - smallTextPaint.MeasureText(credit), baseline, smallTextPaint);
     }
 
     private void DrawTiles(Canvas canvas)

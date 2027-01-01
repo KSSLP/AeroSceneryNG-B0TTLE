@@ -470,13 +470,13 @@ namespace AeroSceneryNG.Core
 
             int elevationTiles = 0;
             string elevationDirectory = null;
-            if (job.GenerateElevation)
+            if (job.GenerateElevation && job.Target.SupportsTerrainFeatures())
             {
                 int elevationLevel = Math.Clamp(job.ElevationLevel, 10, 13);
                 List<Afs2Tile> tiles = Afs2Grid.TilesForBounds(job.North, job.South, job.East, job.West, elevationLevel);
                 if (tiles.Count > 0)
                 {
-                    elevationDirectory = job.Target.WantsFs4() ? Path.Combine(output, "fs4", "scenery", "elevation") : Path.Combine(output, "elevation");
+                    elevationDirectory = Path.Combine(output, "fs4", "scenery", "elevation");
                     Directory.CreateDirectory(elevationDirectory);
                     string elevationCache = Path.Combine(output, ".elevation-cache");
 

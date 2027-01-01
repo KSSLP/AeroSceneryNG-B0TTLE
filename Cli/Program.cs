@@ -224,9 +224,9 @@ namespace AeroSceneryNG.Cli
             Console.WriteLine("  --install <目录>            复制 FS4 结果到 Aerofly 场景目录");
             Console.WriteLine("  --fsg-dir <目录>            复制 fsg_scenery_* 到手机工作目录");
             Console.WriteLine("  --no-tme                    不生成 _images.tme");
-            Console.WriteLine("  --elevation                 同时生成 Level 10 地形高程 .tth（Terrarium DEM）");
+            Console.WriteLine("  --elevation                 同时生成 Level 10 地形高程 .tth（Terrarium DEM，仅 FS4）");
             Console.WriteLine("  --elevation-level 10..13    地形网格精度（默认 10 与官方一致；11–13 为实验高精度）");
-            Console.WriteLine("  --buildings                 把建筑轮廓烘焙成 2.5D 体块（实验，需配合 --elevation；在线时优先 Overture Maps，回退 Overpass）");
+            Console.WriteLine("  --buildings                 把建筑轮廓烘焙成 2.5D 体块（实验，仅 FS4，需配合 --elevation；在线时优先 Overture Maps，回退 Overpass）");
             Console.WriteLine("  --buildings-file <文件>     离线建筑轮廓：Overpass JSON 或 .osm.pbf，跳过网络下载");
             Console.WriteLine("  --originals                 同时保存未处理 2048² 原图 PNG（默认关闭）");
             Console.WriteLine("  --originals-dir <目录>      原图输出目录（默认 文档\\AeroSceneryNG\\originals）");

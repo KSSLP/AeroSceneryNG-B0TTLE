@@ -38,6 +38,17 @@ namespace AeroSceneryNG.Core
         public int PackerType { get; set; }
         public string CustomPackerPath { get; set; }
 
+        // Measured full-speed pipeline throughput from completed real runs (tiles/second).
+        public double FullSpeedFs4TilesPerSecond { get; set; }
+        public double FullSpeedFsgTilesPerSecond { get; set; }
+        public double FullSpeedBothTilesPerSecond { get; set; }
+
+        // Local encode benchmark used only when no full-speed run has been recorded for the target.
+        public double BenchmarkDxt1TilesPerSecond { get; set; }
+        public double BenchmarkEtc2TilesPerSecond { get; set; }
+        public int BenchmarkWorkers { get; set; }
+        public int BenchmarkCpuCount { get; set; }
+
         // === 搜索引擎设置 ===
         public int SearchProvider { get; set; } = 0;
         public string AmapApiKey { get; set; } = "";
@@ -211,8 +222,20 @@ namespace AeroSceneryNG.Core
             if (string.IsNullOrWhiteSpace(WaterTintColor)) WaterTintColor = "#1B4F8A";
             if (PackerType < 0 || PackerType > 3) PackerType = 0;
             CustomPackerPath = CustomPackerPath ?? "";
+            FullSpeedFs4TilesPerSecond = CleanRate(FullSpeedFs4TilesPerSecond);
+            FullSpeedFsgTilesPerSecond = CleanRate(FullSpeedFsgTilesPerSecond);
+            FullSpeedBothTilesPerSecond = CleanRate(FullSpeedBothTilesPerSecond);
+            BenchmarkDxt1TilesPerSecond = CleanRate(BenchmarkDxt1TilesPerSecond);
+            BenchmarkEtc2TilesPerSecond = CleanRate(BenchmarkEtc2TilesPerSecond);
+            BenchmarkWorkers = Math.Clamp(BenchmarkWorkers, 0, 16);
+            BenchmarkCpuCount = Math.Max(0, BenchmarkCpuCount);
             if (SearchProvider < 0 || SearchProvider > 2) SearchProvider = 0;
             AmapApiKey = AmapApiKey ?? "";
+        }
+
+        private static double CleanRate(double value)
+        {
+            return double.IsNaN(value) || double.IsInfinity(value) || value < 0 ? 0 : value;
         }
 
         public static string SanitiseName(string name)

@@ -82,6 +82,9 @@ namespace AeroSceneryNG.Core
                 ["单击网格 · 拖拽批量"] = "Click cells · drag to select",
                 ["降低微调网格"] = "Coarser grid",
                 ["提高微调网格"] = "Finer grid",
+                ["搜索城市，如 北京 / 长海县"] = "Search a city, e.g. Beijing / New York",
+                ["搜索"] = "Search",
+                ["输入城市名（如：北京、长海县），自动框选"] = "Type a city name (e.g. Beijing) to select its area automatically",
                 ["清除"] = "Clear",
                 ["尚未选择区域"] = "No area selected",
                 ["北 {0:F4}°   南 {1:F4}°\n西 {2:F4}°   东 {3:F4}°"] =
@@ -93,6 +96,26 @@ namespace AeroSceneryNG.Core
                 ["拖拽地图框选，或单击网格微调"] = "Drag on the map, or click cells to fine-tune",
                 ["请至少选择一个级别"] = "Select at least one level",
                 ["{0} 个瓦片 · 最细 {1:F1} m/px · 约 {2}"] = "{0} tiles · {1:F1} m/px · about {2}",
+                ["{0} 个瓦片 · 最细 {1:F1} m/px\n{2}{3}"] = "{0} tiles · {1:F1} m/px\n{2}{3}",
+                ["约 {0}"] = "about {0}",
+                ["约 {0}（{1}）"] = "about {0} ({1})",
+                ["FS4 {0}"] = "FS4 {0}",
+                ["FSG {0}"] = "FSG {0}",
+                ["高程 {0}"] = "Elevation {0}",
+                [" · 全速约 {0}"] = " · full speed about {0}",
+                [" · 全速编码约 {0}（不含下载）"] = " · full-speed encoding about {0} (downloads excluded)",
+                [" · 全速耗时实测中…"] = " · measuring full-speed time…",
+                [" · 全速耗时待实测"] = " · full-speed time not measured yet",
+                ["大小：本机样本 FS4 {0} 个 / FSG {1} 个 / TTH {2} 个；无样本格式按项目实测参考值估算。"] =
+                    "Size: local samples FS4 {0} / FSG {1} / TTH {2}; formats without samples use this project's measured reference values.",
+                ["耗时：按本机全速实测 {0:F2} 瓦片/秒估算（含下载与转换，随网络、图源和当时选项变化）。"] =
+                    "Time: from a real full-speed run on this machine ({0:F2} tiles/s, including download and conversion; varies with network, source and options).",
+                ["耗时：按本机全速编码基准 {0:F2} 瓦片/秒（DXT1） / {1:F2} 瓦片/秒（ETC2）估算，不含下载与高程。"] =
+                    "Time: from local full-speed encode benchmarks ({0:F2} tiles/s DXT1 / {1:F2} tiles/s ETC2), excluding downloads and elevation.",
+                ["耗时：正在本机实测全速编码速度，完成后自动更新。"] =
+                    "Time: measuring this machine's full-speed encode rate; the estimate will update when finished.",
+                ["耗时：尚无本机实测数据，开始一次全速生成后会自动记录。"] =
+                    "Time: no local measurement yet; a full-speed run will record the real rate automatically.",
 
                 // Source and target
                 ["2  影像图源与目标"] = "2  Imagery source & target",
@@ -106,6 +129,10 @@ namespace AeroSceneryNG.Core
                     "Level 10 is the default; L11–L13 are experimental higher resolutions. Written to scenery/elevation; enable install to copy it into the sim",
                 ["电脑版 · DXT1 纹理 · 最高 Level 15 / 影像 Z19"] =
                     "Desktop · DXT1 · up to Level 15 / imagery Z19",
+                ["手机版 · ETC2 纹理 · 最高 Level 14 / 影像 Z17 · 不支持高程/建筑"] =
+                    "Mobile · ETC2 · up to Level 14 / imagery Z17 · elevation/buildings unsupported",
+                ["两套文件 · 共用上限 Level 14 / 影像 Z17 · 高程/建筑仅写入 FS4"] =
+                    "Both formats · shared cap Level 14 / imagery Z17 · elevation/buildings written to FS4 only",
                 ["手机版 · ETC2 纹理 · 最高 Level 14 / 影像 Z17"] =
                     "Mobile · ETC2 · up to Level 14 / imagery Z17",
                 ["两套文件 · 共用上限 Level 14 / 影像 Z17"] =
@@ -211,6 +238,24 @@ namespace AeroSceneryNG.Core
 
                 // Settings
                 ["外观"] = "Appearance",
+                ["外观与语言"] = "Appearance & language",
+                ["图源与密钥"] = "Sources & keys",
+                ["建筑数据"] = "Buildings",
+                ["输出与缓存"] = "Output & cache",
+                ["游戏目录"] = "Game folders",
+                ["主题"] = "Theme",
+                ["色彩校正"] = "Colour correction",
+                ["在线地名搜索"] = "Online place search",
+                ["搜索引擎"] = "Search engine",
+                ["高德 API Key（仅在选择高德时必填）"] = "Amap API key (only needed when Amap is selected)",
+                ["本地建筑轮廓文件"] = "Local building footprint file",
+                ["界面主题与显示语言立即生效，并自动保存。"] =
+                    "Theme and language apply immediately and are saved automatically.",
+                ["切换后界面文字立即更新。"] = "Interface text updates immediately.",
+                ["密钥只保存在本机，不会上传。"] = "Keys are stored only on this computer and are never uploaded.",
+                ["原图、缓存目录与自动清理策略。"] = "Source images, cache folder and automatic cleanup.",
+                ["生成完成后可直接安装到游戏目录，也可以只输出到自定义位置。"] =
+                    "Install straight into the game folders after generation, or just output to a custom location.",
                 ["深色主题"] = "Dark theme",
                 ["浅色主题"] = "Light theme",
                 ["主题会立即切换并记住，下次启动保持不变。"] =
@@ -344,6 +389,32 @@ namespace AeroSceneryNG.Core
                 ["缓存已清空：{0}"] = "Cache cleared: {0}",
                 ["清理缓存失败：{0}"] = "Clearing cache failed: {0}",
                 ["清空缓存失败：{0}"] = "Clearing cache failed: {0}",
+
+                // Task queue
+                ["任务队列"] = "Task queue",
+                ["5  任务队列"] = "5  Task queue",
+                ["加入当前选区"] = "Add current selection",
+                ["清空队列"] = "Clear queue",
+                ["开始队列"] = "Start queue",
+                ["删除"] = "Delete",
+                ["共 {0} 项"] = "{0} item(s)",
+                ["等待中"] = "Waiting",
+                ["运行中"] = "Running",
+                ["队列为空。选好区域与参数后，点击“加入当前选区”。"] =
+                    "The queue is empty. Choose an area and settings, then click “Add current selection”.",
+                ["已加入队列：{0}"] = "Added to queue: {0}",
+                ["队列完成：共 {0} 项（{1}）"] = "Queue finished: {0} task(s) ({1})",
+                ["队列已取消：共 {0} 项（{1}）"] = "Queue cancelled: {0} task(s) ({1})",
+                ["成功 {0}"] = "succeeded {0}",
+                ["部分完成 {0}"] = "partially complete {0}",
+                ["失败 {0}"] = "failed {0}",
+                ["已取消 {0}"] = "cancelled {0}",
+                ["未运行 {0}"] = "not run {0}",
+                ["未完成：{0}"] = "Not completed: {0}",
+                ["图源 {0} · 目标 {1} · 级别 {2}"] = "Source {0} · Target {1} · Levels {2}",
+                ["请选择输出目录。"] = "Choose an output folder.",
+                ["请选择一个图源。"] = "Choose an imagery source.",
+                ["请至少选择一个 AFS 层级。"] = "Select at least one AFS level.",
 
                 // Errors
                 ["发生了一个未处理的错误：\n\n{0}\n\n{1}"] = "An unhandled error occurred:\n\n{0}\n\n{1}",
